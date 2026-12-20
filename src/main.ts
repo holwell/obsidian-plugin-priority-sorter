@@ -79,6 +79,10 @@ export default class PrioritySorterPlugin extends Plugin {
   private explorerPatched = false;
   private readonly timers = new Map<string, number>();
   private writeQueue: Promise<void> = Promise.resolve();
+  /** 拖动开始到落位后持续标记的项（跨 DOM 重绘）。 */
+  private trackedPath: string | null = null;
+  private trackedTimer: number | null = null;
+  private explorerListenersAttached = false;
 
   async onload(): Promise<void> {
     await this.loadPluginSettings();
@@ -90,6 +94,7 @@ export default class PrioritySorterPlugin extends Plugin {
 
   onunload(): void {
     this.unpatch();
+    this.untrack();
     for (const id of this.timers.values()) window.clearTimeout(id);
     this.timers.clear();
   }
@@ -147,6 +152,7 @@ export default class PrioritySorterPlugin extends Plugin {
         },
       });
       this.explorerUninstallers.set(proto, uninstaller);
+      this.attachExplorerListeners(view);
     };
 
     applyPatch(this.getExplorerView());
@@ -233,6 +239,7 @@ export default class PrioritySorterPlugin extends Plugin {
           .onClick(async () => {
             await this.setActiveSort(mode);
             this.getExplorerView()?.sort();
+            this.applyTracked();
           });
       });
     }
@@ -317,6 +324,7 @@ export default class PrioritySorterPlugin extends Plugin {
           this.schedule("sort:tree", () => {
             try {
               this.getExplorerView()?.sort();
+              this.applyTracked();
             } catch (error) {
               console.warn(
                 `[priority-sorter] 文件树重排失败：${
@@ -349,7 +357,11 @@ export default class PrioritySorterPlugin extends Plugin {
               ? file
               : null;
         if (!target) return;
-        this.schedule(`move:${target.path}`, () => {
+        if (this.trackedPath === oldPath) {
+        this.trackedPath = file.path;
+        this.applyTracked();
+      }
+      this.schedule(`move:${target.path}`, () => {
           void this.relocate(target, oldPath);
         }, 600);
       }),
@@ -486,28 +498,86 @@ export default class PrioritySorterPlugin extends Plugin {
       void this.renumberParent(oldParent instanceof TFolder ? oldParent : null);
     }, 600);
     // clearPriority 会触发 metadataCache.changed，那里会按新层级重新分配。
-    // 等重分配与 view.sort() 完成后再定位并闪烁目标项。
-    this.flashMoved(displayPath);
+    // 从拖动开始就持续标记同一项，直到落位后再延迟消失。
+    this.trackPath(displayPath, 2500);
   }
 
-  /** 在文件树中滚动到目标并短暂高亮，解决拖动后找不到落点的问题。 */
-  private flashMoved(path: string): void {
-    this.schedule(`flash:${path}`, () => {
-      const view = this.getExplorerView() as unknown as {
-        containerEl?: HTMLElement;
-      } | null;
-      const root = view?.containerEl ?? document;
-      const nodes = Array.from(root.querySelectorAll<HTMLElement>("[data-path]"));
-      for (const node of nodes) {
-        if (node.getAttribute("data-path") !== path) continue;
-        node.classList.add("priority-sorter-flash");
-        node.scrollIntoView({ block: "nearest" });
-        window.setTimeout(() => {
-          node.classList.remove("priority-sorter-flash");
-        }, 1600);
-        return;
-      }
-    }, 900);
+  /** 拖动一开始就在文件树里标记该项，跨重绘持续保持。 */
+  private attachExplorerListeners(view: FileExplorerViewLike): void {
+    if (this.explorerListenersAttached) return;
+    const container = (view as unknown as { containerEl?: HTMLElement }).containerEl;
+    if (!container) return;
+    this.explorerListenersAttached = true;
+    container.addEventListener(
+      "dragstart",
+      (event) => {
+        const target =
+          event.target instanceof HTMLElement
+            ? event.target.closest<HTMLElement>("[data-path]")
+            : null;
+        const path = target?.getAttribute("data-path");
+        if (path) this.trackPath(path, null);
+      },
+      true,
+    );
+    for (const type of ["dragend", "drop"] as const) {
+      container.addEventListener(
+        type,
+        () => this.scheduleUntrack(2500),
+        true,
+      );
+    }
+  }
+
+  private trackPath(path: string, autoRemoveMs: number | null): void {
+    if (this.trackedTimer !== null) {
+      window.clearTimeout(this.trackedTimer);
+      this.trackedTimer = null;
+    }
+    this.clearTrackedClass();
+    this.trackedPath = path;
+    this.applyTracked(true);
+    if (autoRemoveMs !== null) this.scheduleUntrack(autoRemoveMs);
+  }
+
+  private scheduleUntrack(delay: number): void {
+    if (this.trackedTimer !== null) window.clearTimeout(this.trackedTimer);
+    this.trackedTimer = window.setTimeout(() => this.untrack(), delay);
+  }
+
+  private untrack(): void {
+    if (this.trackedTimer !== null) {
+      window.clearTimeout(this.trackedTimer);
+      this.trackedTimer = null;
+    }
+    this.trackedPath = null;
+    this.clearTrackedClass();
+  }
+
+  private clearTrackedClass(): void {
+    const view = this.getExplorerView() as unknown as {
+      containerEl?: HTMLElement;
+    } | null;
+    const root = view?.containerEl ?? document;
+    for (const node of Array.from(
+      root.querySelectorAll<HTMLElement>(".priority-sorter-tracked"),
+    )) {
+      node.classList.remove("priority-sorter-tracked");
+    }
+  }
+
+  private applyTracked(scroll = false): void {
+    if (!this.trackedPath) return;
+    const view = this.getExplorerView() as unknown as {
+      containerEl?: HTMLElement;
+    } | null;
+    const root = view?.containerEl ?? document;
+    for (const node of Array.from(root.querySelectorAll<HTMLElement>("[data-path]"))) {
+      if (node.getAttribute("data-path") !== this.trackedPath) continue;
+      node.classList.add("priority-sorter-tracked");
+      if (scroll) node.scrollIntoView({ block: "nearest" });
+      return;
+    }
   }
 
   private async clearPriority(file: TFile): Promise<void> {
