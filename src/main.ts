@@ -570,18 +570,28 @@ export default class PrioritySorterPlugin extends Plugin {
       this.clearDropIndicator();
       return;
     }
-    // 目标是文件夹时永远是「移入该文件夹」，交给 Obsidian 原生处理；
-    // 否则同级文件夹之间无法区分「移入」与「重排」。
-    if (this.app.vault.getAbstractFileByPath(path) instanceof TFolder) {
-      this.clearDropIndicator();
-      return;
-    }
     if (parentPathOf(path) !== this.dragParentPath) {
       this.clearDropIndicator();
       return;
     }
     const rect = target.getBoundingClientRect();
-    const side = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    const targetIsFolder =
+      this.app.vault.getAbstractFileByPath(path) instanceof TFolder;
+    let side: "before" | "after";
+    if (targetIsFolder) {
+      // 文件夹行：只有贴近上下边缘才是「插入到相邻位置」；
+      // 落在中间的主体区域仍是 Obsidian 原生的「移入该文件夹」。
+      const edge = Math.min(6, rect.height / 4);
+      const y = event.clientY - rect.top;
+      if (y <= edge) side = "before";
+      else if (y >= rect.height - edge) side = "after";
+      else {
+        this.clearDropIndicator();
+        return;
+      }
+    } else {
+      side = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    }
     this.dropTargetPath = path;
     this.dropSide = side;
     if (this.dropIndicatorEl !== target) {
