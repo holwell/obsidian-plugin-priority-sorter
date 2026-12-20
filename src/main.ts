@@ -88,6 +88,10 @@ export default class PrioritySorterPlugin extends Plugin {
   private baselineSelfClasses: string[] = [];
   private trackedNodeClasses: string[] = [];
   private trackedSelfClasses: string[] = [];
+  private trackedNodeStyle: Record<string, string> = {};
+  private trackedSelfStyle: Record<string, string> = {};
+  private originalNodeStyle = new Map<string, string>();
+  private originalSelfStyle = new Map<string, string>();
 
   async onload(): Promise<void> {
     await this.loadPluginSettings();
@@ -526,12 +530,20 @@ export default class PrioritySorterPlugin extends Plugin {
         this.baselineNodeClasses = Array.from(target.classList);
         const self = this.selfOf(target);
         this.baselineSelfClasses = self ? Array.from(self.classList) : [];
-        // Obsidian 原生拖拽 class 的添加时机不固定，多次采样并合并。
+        // Obsidian 原生拖拽 class / 计算样式出现时机不固定：多次采样并合并。
         for (const delay of [0, 50, 150]) {
           this.schedule(`capture:${path}:${delay}`, () => {
             this.captureDragClasses(path);
+            this.captureNativeStyle(path);
           }, delay);
         }
+      },
+      true,
+    );
+    container.addEventListener(
+      "drag",
+      () => {
+        if (this.trackedPath) this.captureNativeStyle(this.trackedPath);
       },
       true,
     );
@@ -555,15 +567,31 @@ export default class PrioritySorterPlugin extends Plugin {
   }
 
   /** 取 Obsidian 自己在 dragstart 时加上的 class，原样延续，不引入自定义样式。 */
-  private captureDragClasses(path: string): void {
-    if (this.trackedPath !== path) return;
+  private findTreeNode(path: string): HTMLElement | null {
     const view = this.getExplorerView() as unknown as {
       containerEl?: HTMLElement;
     } | null;
     const root = view?.containerEl ?? document;
-    const node = Array.from(root.querySelectorAll<HTMLElement>("[data-path]")).find(
-      (candidate) => candidate.getAttribute("data-path") === path,
+    return (
+      Array.from(root.querySelectorAll<HTMLElement>("[data-path]")).find(
+        (candidate) => candidate.getAttribute("data-path") === path,
+      ) ?? null
     );
+  }
+
+  private captureNativeStyle(path: string): void {
+    if (this.trackedPath !== path) return;
+    const node = this.findTreeNode(path);
+    if (!node) return;
+    const self = this.selfOf(node);
+    this.trackedNodeStyle = snapshotStyle(getComputedStyle(node));
+    this.trackedSelfStyle = self ? snapshotStyle(getComputedStyle(self)) : {};
+    this.applyTracked();
+  }
+
+  private captureDragClasses(path: string): void {
+    if (this.trackedPath !== path) return;
+    const node = this.findTreeNode(path);
     if (!node) return;
     const self = this.selfOf(node);
     // 合并多次采样，避免 Obsidian 晚加 class 时漏掉。
@@ -609,6 +637,10 @@ export default class PrioritySorterPlugin extends Plugin {
     this.trackedPath = null;
     this.trackedNodeClasses = [];
     this.trackedSelfClasses = [];
+    this.trackedNodeStyle = {};
+    this.trackedSelfStyle = {};
+    this.originalNodeStyle.clear();
+    this.originalSelfStyle.clear();
   }
 
   private clearTrackedClass(): void {
@@ -624,6 +656,8 @@ export default class PrioritySorterPlugin extends Plugin {
       if (self) {
         for (const cls of this.trackedSelfClasses) self.classList.remove(cls);
       }
+      restoreInlineStyle(node, this.originalNodeStyle);
+      if (self) restoreInlineStyle(self, this.originalSelfStyle);
       return;
     }
   }
@@ -640,6 +674,10 @@ export default class PrioritySorterPlugin extends Plugin {
       const self = this.selfOf(node);
       if (self) {
         for (const cls of this.trackedSelfClasses) self.classList.add(cls);
+      }
+      applyInlineStyle(node, this.trackedNodeStyle, this.originalNodeStyle);
+      if (self) {
+        applyInlineStyle(self, this.trackedSelfStyle, this.originalSelfStyle);
       }
       if (scroll) node.scrollIntoView({ block: "nearest" });
       return;
@@ -716,4 +754,41 @@ export default class PrioritySorterPlugin extends Plugin {
 
 function addedClassNames(current: DOMTokenList, baseline: string[]): string[] {
   return Array.from(current).filter((cls) => !baseline.includes(cls));
+}
+
+const TRACKED_STYLE_PROPS = [
+  "opacity",
+  "background-color",
+  "color",
+  "box-shadow",
+  "outline",
+  "filter",
+] as const;
+
+function snapshotStyle(style: CSSStyleDeclaration): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const prop of TRACKED_STYLE_PROPS) {
+    const value = style.getPropertyValue(prop);
+    if (value !== "") out[prop] = value;
+  }
+  return out;
+}
+
+function applyInlineStyle(
+  el: HTMLElement,
+  values: Record<string, string>,
+  original: Map<string, string>,
+): void {
+  for (const [prop, value] of Object.entries(values)) {
+    if (!original.has(prop)) original.set(prop, el.style.getPropertyValue(prop));
+    el.style.setProperty(prop, value);
+  }
+}
+
+function restoreInlineStyle(el: HTMLElement, original: Map<string, string>): void {
+  for (const [prop, value] of original) {
+    if (value === "") el.style.removeProperty(prop);
+    else el.style.setProperty(prop, value);
+  }
+  original.clear();
 }
