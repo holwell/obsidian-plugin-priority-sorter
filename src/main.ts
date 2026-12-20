@@ -618,15 +618,27 @@ export default class PrioritySorterPlugin extends Plugin {
     this.applyTracked(true);
     if (this.trackedInterval !== null) window.clearInterval(this.trackedInterval);
     this.trackedInterval = window.setInterval(() => this.applyTracked(), 100);
+    // 兜底看门狗：即使 drop/dragend 没被捕获，也一定在 5s 内还原。
+    this.schedule("track-watchdog", () => this.untrack(), 5000);
     if (autoRemoveMs !== null) this.scheduleUntrack(autoRemoveMs);
   }
 
   private scheduleUntrack(delay: number): void {
+    const watchdog = this.timers.get("track-watchdog");
+    if (watchdog !== undefined) {
+      window.clearTimeout(watchdog);
+      this.timers.delete("track-watchdog");
+    }
     if (this.trackedTimer !== null) window.clearTimeout(this.trackedTimer);
     this.trackedTimer = window.setTimeout(() => this.untrack(), delay);
   }
 
   private untrack(): void {
+    const watchdog = this.timers.get("track-watchdog");
+    if (watchdog !== undefined) {
+      window.clearTimeout(watchdog);
+      this.timers.delete("track-watchdog");
+    }
     if (this.trackedTimer !== null) {
       window.clearTimeout(this.trackedTimer);
       this.trackedTimer = null;
