@@ -17,7 +17,12 @@ import {
 import { reorder } from "obsidian-frontmatter-order";
 import { compareSortValues, type SortMode, type SortValue } from "./sort/compare.ts";
 import { pinReadmeFirst } from "./sort/pin.ts";
-import { planTopInsert, renumber, type PriorityItem } from "./priority/plan.ts";
+import {
+  planAppend,
+  planTopInsert,
+  renumber,
+  type PriorityItem,
+} from "./priority/plan.ts";
 import {
   DEFAULT_SETTINGS,
   normalizeSettings,
@@ -80,6 +85,7 @@ export default class PrioritySorterPlugin extends Plugin {
   async onload(): Promise<void> {
     await this.loadPluginSettings();
     this.registerEvents();
+    this.registerCommands();
     this.repatch();
     this.addSettingTab(new PrioritySorterSettingTab(this.app, this));
   }
@@ -324,10 +330,49 @@ export default class PrioritySorterPlugin extends Plugin {
         }
 
         const fm = this.frontmatterOf(file);
-        if (readType(fm) !== "note" || readPriority(fm) !== null) return;
-        this.schedule(`assign:${file.path}`, () => void this.assignPriority(file), 600);
+        if (readType(fm) !== "note") return;
+        if (readPriority(fm) === null) {
+          this.schedule(`assign:${file.path}`, () => void this.assignPriority(file), 600);
+        } else if (file.parent) {
+          // 修改已有 priority：只重排所在层级，不递归子目录。
+          this.schedule(`renumber:${file.parent.path}`, () => {
+            void this.renumberParent(file.parent);
+          }, 600);
+        }
       }),
     );
+    this.registerEvent(
+      this.app.vault.on("delete", (file) => {
+        const parent = file.parent;
+        if (!parent) return;
+        this.schedule(`renumber:${parent.path}`, () => {
+          void this.renumberParent(parent);
+        }, 600);
+      }),
+    );
+  }
+
+  /** 低频全局操作：按当前顺序把每一层连续化为 1..N。 */
+  private registerCommands(): void {
+    this.addCommand({
+      id: "normalize-priorities",
+      name: "整理 priority 序号（全局）",
+      callback: () => void this.normalizeAll(),
+    });
+  }
+
+  private async normalizeAll(): Promise<void> {
+    const folders: TFolder[] = [];
+    const walk = (folder: TFolder): void => {
+      folders.push(folder);
+      for (const child of folder.children) {
+        if (child instanceof TFolder) walk(child);
+      }
+    };
+    walk(this.app.vault.getRoot());
+    for (const folder of folders) {
+      await this.renumberParent(folder);
+    }
   }
 
   private schedule(key: string, fn: () => void, delay: number): void {
@@ -377,7 +422,11 @@ export default class PrioritySorterPlugin extends Plugin {
     const existing = this.collectNumberedChildren(parent).filter(
       (item) => item.name !== file.name,
     );
-    const plan = planTopInsert(existing, file.name);
+    // 根目录：新 note 追加到已有 priority 项尾部；子目录：置顶。
+    const plan =
+      parent.path === "/"
+        ? planAppend(existing, file.name)
+        : planTopInsert(existing, file.name);
     await this.applyPlan(plan, existing, file);
   }
 

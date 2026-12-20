@@ -9,7 +9,9 @@ Obsidian 文件资源管理器排序插件：按 frontmatter `priority` 或 `cti
 - 根目录例外：只把缺 `priority` 的文件/文件夹排底部，且这些缺值项按**文件系统创建时间**（`stat.ctime`，不是 frontmatter 的 ctime 字段）升序，最新创建的在最底部；子目录缺值项排顶端，按文件系统创建时间降序，最新创建的在最顶部。不硬编码任何固定文件夹顺序，PARA/Meta 文件夹也靠各自 README 的 priority 自行排序。
 - 修改 frontmatter 后 300ms 自动重排文件树，无需手动点排序。
 - 新建文件夹时自动在文件夹内创建 `README.md`（`type: note`），作为该文件夹的排序载体。README 不参与所在文件夹内部的 priority 排序，固定置顶。
-- 普通文件在 `type` 变成 `note` 时自动置顶分配 `priority`，同级已有项序号后移；短时新建合并为一次重排。
+- 普通文件在 `type` 变成 `note` 时分配 `priority`：**子目录置顶**，已有项后移；**根目录追加到已有 priority 项尾部**，已有项不变。短时新建合并为一次重排。
+- 删除文件/文件夹后，只重排其所在层级（该层文件 + 该层子目录的 README），不递归子目录。重命名不触发重排。
+- 命令 `整理 priority 序号（全局）`：低频操作，按当前顺序把每一层连续化为 1..N。
 - 不排序 FSRS 卡片，不给卡片写 `priority`；不改文件名、不移动文件。
 - 不提供拖拽排序（v0.2 预留）与紧凑目录树 CSS（用 vault CSS snippet）。
 

@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  planAppend,
   planTopInsert,
   renumber,
   sortedByPriority,
@@ -64,5 +65,23 @@ describe("planTopInsert", () => {
       ["x", 2],
       ["a", 3],
     ]);
+  });
+});
+
+describe("planAppend", () => {
+  it("追加到已有最大序号之后，且不改已有项", () => {
+    const plan = planAppend(
+      [
+        { name: "a", priority: 1 },
+        { name: "b", priority: 3 },
+      ],
+      "new",
+    );
+    assert.deepEqual([...plan.entries()], [["new", 4]]);
+  });
+
+  it("没有已有序号时从 1 开始", () => {
+    const plan = planAppend([{ name: "x", priority: null }], "new");
+    assert.deepEqual([...plan.entries()], [["new", 1]]);
   });
 });

@@ -42,3 +42,20 @@ export function planTopInsert<T extends PriorityItem>(
   });
   return plan;
 }
+
+/**
+ * 新条目追加到已有 priority 项的尾部（根目录行为）。
+ * 只写新条目；已有项不变，缺值项仍按缺值规则排在其后。
+ */
+export function planAppend<T extends PriorityItem>(
+  items: T[],
+  newName: string,
+): Map<string, number> {
+  let max = 0;
+  for (const item of items) {
+    if (item.priority !== null && Number.isFinite(item.priority)) {
+      max = Math.max(max, item.priority);
+    }
+  }
+  return new Map([[newName, max + 1]]);
+}
