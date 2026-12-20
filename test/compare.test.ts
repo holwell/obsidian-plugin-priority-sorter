@@ -31,29 +31,20 @@ describe("compareSortValues", () => {
 });
 
 describe("根目录例外", () => {
-  const fixed = { name: "Meta", priority: null, ctime: null };
   const temp = { name: "tmp", priority: null, ctime: null };
   const numbered = { name: "note.md", priority: 1, ctime: 10 };
-
-  it("固定文件夹按 PARA+Meta 顺序置顶", () => {
-    assert.equal(
-      compareSortValues(fixed, { name: "InBox", priority: null, ctime: null }, "priority", {
-        isRoot: true,
-      }) > 0,
-      true,
-    );
-  });
-
-  it("固定文件夹优先于有 priority 的文件", () => {
-    assert.equal(
-      compareSortValues(fixed, numbered, "priority", { isRoot: true }) < 0,
-      true,
-    );
-  });
 
   it("根目录缺值项排底部", () => {
     assert.equal(
       compareSortValues(temp, numbered, "priority", { isRoot: true }) > 0,
+      true,
+    );
+  });
+
+  it("根目录有 priority 的项仍按数值升序", () => {
+    const second = { name: "b.md", priority: 2, ctime: 5 };
+    assert.equal(
+      compareSortValues(second, numbered, "priority", { isRoot: true }) > 0,
       true,
     );
   });

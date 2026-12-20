@@ -12,26 +12,10 @@ export interface SortValue {
 export interface SortContext {
   /** 是否根目录（vault 一层）。 */
   isRoot?: boolean;
-  /** 根目录固定置顶的文件夹（按给定顺序）。 */
-  fixedNames?: readonly string[];
 }
-
-/** 根目录固定置顶的 6 个一级目录（PARA + Meta）。 */
-export const ROOT_FIXED_FOLDERS = [
-  "InBox",
-  "Projects",
-  "Areas",
-  "Resources",
-  "Archives",
-  "Meta",
-] as const;
 
 function missing(value: number | null): boolean {
   return value === null || !Number.isFinite(value);
-}
-
-function byName(a: SortValue, b: SortValue): number {
-  return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 }
 
 function byValue(
@@ -48,15 +32,15 @@ function byValue(
   if (!missing(av) && !missing(bv) && av !== bv) {
     return (av as number) - (bv as number);
   }
-  return byName(a, b);
+  return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 }
 
 /**
  * 比较两个条目。
  *
- * 默认（子目录）：缺值排顶端，同值按名称兜底。
- * 根目录例外：PARA + Meta 六个固定文件夹按固定顺序置顶；
- * 其余缺值项（临时文件夹/文件）排底部，不抢顶部注意力。
+ * 子目录：缺值排顶端，同值按名称兜底。
+ * 根目录例外：缺值的文件/文件夹排底部，避免临时内容抢占顶部注意力；
+ * 不硬编码任何固定文件夹顺序，PARA/Meta 等文件夹也靠各自 README 的 priority 排序。
  */
 export function compareSortValues(
   a: SortValue,
@@ -64,16 +48,5 @@ export function compareSortValues(
   mode: SortMode,
   context: SortContext = {},
 ): number {
-  if (context.isRoot) {
-    const fixed = context.fixedNames ?? ROOT_FIXED_FOLDERS;
-    const ai = fixed.indexOf(a.name as (typeof fixed)[number]);
-    const bi = fixed.indexOf(b.name as (typeof fixed)[number]);
-    if (ai !== -1 || bi !== -1) {
-      if (ai === -1) return 1;
-      if (bi === -1) return -1;
-      return ai - bi;
-    }
-    return byValue(a, b, mode, false);
-  }
-  return byValue(a, b, mode, true);
+  return byValue(a, b, mode, !context.isRoot);
 }
