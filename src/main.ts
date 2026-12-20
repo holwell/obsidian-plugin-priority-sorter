@@ -500,7 +500,7 @@ export default class PrioritySorterPlugin extends Plugin {
       target.name === "README.md"
         ? target.parent?.path ?? target.path
         : target.path;
-    this.startTracking(displayPath);
+    this.startTracking(displayPath, 2000);
   }
 
   private attachExplorerListeners(view: FileExplorerViewLike): void {
@@ -525,7 +525,7 @@ export default class PrioritySorterPlugin extends Plugin {
     }
   }
 
-  private startTracking(path: string): void {
+  private startTracking(path: string, autoRemoveMs: number | null = null): void {
     this.clearMarks();
     if (this.trackedTimer !== null) window.clearTimeout(this.trackedTimer);
     if (this.trackedInterval !== null) window.clearInterval(this.trackedInterval);
@@ -534,6 +534,7 @@ export default class PrioritySorterPlugin extends Plugin {
     this.trackedInterval = window.setInterval(() => this.applyMark(), 100);
     // 兜底：即使 drop 没捕获，5s 后也一定清理。
     this.schedule("track-watchdog", () => this.untrack(), 5000);
+    if (autoRemoveMs !== null) this.scheduleUntrack(autoRemoveMs);
   }
 
   private scheduleUntrack(delay: number): void {
