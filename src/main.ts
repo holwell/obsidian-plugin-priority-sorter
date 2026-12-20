@@ -262,27 +262,18 @@ export default class PrioritySorterPlugin extends Plugin {
   }
 
   private sortValueOf(file: TAbstractFile): SortValue {
+    let priority: number | null = null;
     if (file instanceof TFile) {
-      const fm = this.frontmatterOf(file);
-      return {
-        name: file.name,
-        priority: readPriority(fm),
-        ctime: file.stat.ctime,
-      };
-    }
-    if (file instanceof TFolder) {
+      priority = readPriority(this.frontmatterOf(file));
+    } else if (file instanceof TFolder) {
       const readme = this.readmeOf(file);
-      if (!readme) {
-        return { name: file.name, priority: null, ctime: null };
-      }
-      const fm = this.frontmatterOf(readme);
-      return {
-        name: file.name,
-        priority: readPriority(fm),
-        ctime: readme.stat.ctime,
-      };
+      if (readme) priority = readPriority(this.frontmatterOf(readme));
     }
-    return { name: file.name, priority: null, ctime: null };
+    // 这里取的是文件系统 stat.ctime（文件/文件夹对象的创建时间），
+    // 不是 frontmatter 里的 ctime 字段——缺 priority 的笔记通常也没有 frontmatter ctime。
+    const stat = (file as unknown as { stat?: { ctime: number } }).stat;
+    const createdAt = stat && Number.isFinite(stat.ctime) ? stat.ctime : null;
+    return { name: file.name, priority, createdAt };
   }
 
   private readmeOf(folder: TFolder): TFile | null {

@@ -4,9 +4,10 @@ export type SortMode = "priority" | "ctime";
 
 export interface SortValue {
   name: string;
-  /** priority / ctime 缺失或非法 → null。 */
+  /** priority 缺失或非法 → null。 */
   priority: number | null;
-  ctime: number | null;
+  /** **文件系统**创建时间（TAbstractFile.stat.ctime），不是 frontmatter 的 ctime。 */
+  createdAt: number | null;
 }
 
 export interface SortContext {
@@ -24,8 +25,8 @@ function missing(value: number | null): boolean {
  * 有排序值：一律按数值升序，同值按名称兜底。
  *
  * 缺值（没有 priority / 无 README 的文件夹）：
- * - 子目录：排顶端，且**越新创建的越靠前**（ctime 降序），像新内容从顶部进入；
- * - 根目录：排底部，且**越新创建的越靠后**（ctime 升序），像逐节进站、最新的一节在末尾。
+ * - 子目录：排顶端，且**文件系统创建时间越新的越靠前**（createdAt 降序）；
+ * - 根目录：排底部，且**文件系统创建时间越新的越靠后**（createdAt 升序），像逐节进站。
  *
  * 不硬编码任何固定文件夹顺序；PARA/Meta 文件夹也靠各自 README 的 priority 排序。
  */
@@ -35,8 +36,8 @@ export function compareSortValues(
   mode: SortMode,
   context: SortContext = {},
 ): number {
-  const av = mode === "priority" ? a.priority : a.ctime;
-  const bv = mode === "priority" ? b.priority : b.ctime;
+  const av = mode === "priority" ? a.priority : a.createdAt;
+  const bv = mode === "priority" ? b.priority : b.createdAt;
   const aMissing = missing(av);
   const bMissing = missing(bv);
   const isRoot = context.isRoot === true;
@@ -46,9 +47,9 @@ export function compareSortValues(
   }
 
   if (aMissing && bMissing) {
-    // 两个都缺值：按 ctime 排；子目录新的在前（降序），根目录新的在后（升序）。
-    const ac = a.ctime;
-    const bc = b.ctime;
+    // 两个都缺值：按文件系统创建时间排；子目录新的在前（降序），根目录新的在后（升序）。
+    const ac = a.createdAt;
+    const bc = b.createdAt;
     if (missing(ac) !== missing(bc)) {
       return isRoot === missing(ac) ? 1 : -1;
     }

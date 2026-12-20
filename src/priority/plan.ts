@@ -11,8 +11,8 @@ export interface PriorityItem {
 export function sortedByPriority<T extends PriorityItem>(items: T[]): T[] {
   return [...items].sort((a, b) =>
     compareSortValues(
-      { name: a.name, priority: a.priority, ctime: null },
-      { name: b.name, priority: b.priority, ctime: null },
+      { name: a.name, priority: a.priority, createdAt: null },
+      { name: b.name, priority: b.priority, createdAt: null },
       "priority",
     ),
   );
