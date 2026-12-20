@@ -18,29 +18,16 @@ function missing(value: number | null): boolean {
   return value === null || !Number.isFinite(value);
 }
 
-function byValue(
-  a: SortValue,
-  b: SortValue,
-  mode: SortMode,
-  missingFirst: boolean,
-): number {
-  const av = mode === "priority" ? a.priority : a.ctime;
-  const bv = mode === "priority" ? b.priority : b.ctime;
-  if (missing(av) !== missing(bv)) {
-    return missingFirst === missing(av) ? -1 : 1;
-  }
-  if (!missing(av) && !missing(bv) && av !== bv) {
-    return (av as number) - (bv as number);
-  }
-  return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
-}
-
 /**
  * 比较两个条目。
  *
- * 子目录：缺值排顶端，同值按名称兜底。
- * 根目录例外：缺值的文件/文件夹排底部，避免临时内容抢占顶部注意力；
- * 不硬编码任何固定文件夹顺序，PARA/Meta 等文件夹也靠各自 README 的 priority 排序。
+ * 有排序值：一律按数值升序，同值按名称兜底。
+ *
+ * 缺值（没有 priority / 无 README 的文件夹）：
+ * - 子目录：排顶端，且**越新创建的越靠前**（ctime 降序），像新内容从顶部进入；
+ * - 根目录：排底部，且**越新创建的越靠后**（ctime 升序），像逐节进站、最新的一节在末尾。
+ *
+ * 不硬编码任何固定文件夹顺序；PARA/Meta 文件夹也靠各自 README 的 priority 排序。
  */
 export function compareSortValues(
   a: SortValue,
@@ -48,5 +35,35 @@ export function compareSortValues(
   mode: SortMode,
   context: SortContext = {},
 ): number {
-  return byValue(a, b, mode, !context.isRoot);
+  const av = mode === "priority" ? a.priority : a.ctime;
+  const bv = mode === "priority" ? b.priority : b.ctime;
+  const aMissing = missing(av);
+  const bMissing = missing(bv);
+  const isRoot = context.isRoot === true;
+
+  if (aMissing !== bMissing) {
+    return isRoot === aMissing ? 1 : -1;
+  }
+
+  if (aMissing && bMissing) {
+    // 两个都缺值：按 ctime 排；子目录新的在前（降序），根目录新的在后（升序）。
+    const ac = a.ctime;
+    const bc = b.ctime;
+    if (missing(ac) !== missing(bc)) {
+      return isRoot === missing(ac) ? 1 : -1;
+    }
+    if (!missing(ac) && !missing(bc) && ac !== bc) {
+      return isRoot ? (ac as number) - (bc as number) : (bc as number) - (ac as number);
+    }
+    return byName(a, b);
+  }
+
+  if (av !== bv) {
+    return (av as number) - (bv as number);
+  }
+  return byName(a, b);
+}
+
+function byName(a: SortValue, b: SortValue): number {
+  return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 }

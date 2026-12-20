@@ -52,4 +52,19 @@ describe("根目录例外", () => {
   it("非根目录仍保持缺值排顶端", () => {
     assert.equal(compareSortValues(temp, numbered, "priority") < 0, true);
   });
+
+  it("根目录缺值之间按 ctime 升序：最新创建的在最底部", () => {
+    const older = { name: "old", priority: null, ctime: 100 };
+    const newer = { name: "new", priority: null, ctime: 200 };
+    assert.equal(
+      compareSortValues(newer, older, "priority", { isRoot: true }) > 0,
+      true,
+    );
+  });
+
+  it("子目录缺值之间按 ctime 降序：最新创建的在最顶部", () => {
+    const older = { name: "old", priority: null, ctime: 100 };
+    const newer = { name: "new", priority: null, ctime: 200 };
+    assert.equal(compareSortValues(newer, older, "priority") < 0, true);
+  });
 });
