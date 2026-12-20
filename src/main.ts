@@ -641,12 +641,14 @@ export default class PrioritySorterPlugin extends Plugin {
     this.trackedSelfClasses = [];
     this.trackedNodeStyle = {};
     this.trackedSelfStyle = {};
-    this.originalNodeStyle.clear();
-    this.originalSelfStyle.clear();
+    // 先还原旧元素的原始内联样式，再清空原始值表。
     for (const el of this.styledElements) {
       restoreInlineStyle(el, this.originalNodeStyle);
+      restoreInlineStyle(el, this.originalSelfStyle);
     }
     this.styledElements.clear();
+    this.originalNodeStyle.clear();
+    this.originalSelfStyle.clear();
   }
 
   private clearTrackedClass(): void {
