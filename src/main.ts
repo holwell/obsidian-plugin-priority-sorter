@@ -570,6 +570,12 @@ export default class PrioritySorterPlugin extends Plugin {
       this.clearDropIndicator();
       return;
     }
+    // 目标是文件夹时永远是「移入该文件夹」，交给 Obsidian 原生处理；
+    // 否则同级文件夹之间无法区分「移入」与「重排」。
+    if (this.app.vault.getAbstractFileByPath(path) instanceof TFolder) {
+      this.clearDropIndicator();
+      return;
+    }
     if (parentPathOf(path) !== this.dragParentPath) {
       this.clearDropIndicator();
       return;
