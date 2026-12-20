@@ -25,8 +25,10 @@ import { compareSortValues, type SortMode, type SortValue } from "./sort/compare
 import { pinReadmeFirst } from "./sort/pin.ts";
 import {
   planAppend,
+  planFromOrder,
   planTopInsert,
   renumber,
+  sortedByPriority,
   type PriorityItem,
 } from "./priority/plan.ts";
 import {
@@ -85,6 +87,11 @@ export default class PrioritySorterPlugin extends Plugin {
   private trackedInterval: number | null = null;
   private readonly markedElements = new Set<HTMLElement>();
   private explorerListenersAttached = false;
+  private draggingPath: string | null = null;
+  private dragParentPath: string | null = null;
+  private dropTargetPath: string | null = null;
+  private dropSide: "before" | "after" | null = null;
+  private dropIndicatorEl: HTMLElement | null = null;
 
   async onload(): Promise<void> {
     await this.loadPluginSettings();
@@ -516,13 +523,98 @@ export default class PrioritySorterPlugin extends Plugin {
             ? event.target.closest<HTMLElement>("[data-path]")
             : null;
         const path = target?.getAttribute("data-path");
-        if (path) this.startTracking(path);
+        if (!path) return;
+        this.draggingPath = path;
+        this.dragParentPath = parentPathOf(path);
+        this.startTracking(path);
       },
       true,
     );
-    for (const type of ["dragend", "drop"] as const) {
-      container.addEventListener(type, () => this.scheduleUntrack(2000), true);
+    container.addEventListener(
+      "dragover",
+      (event) => this.onDragOver(event),
+      true,
+    );
+    container.addEventListener(
+      "drop",
+      (event) => {
+        if (this.dropTargetPath && this.dropSide) {
+          event.preventDefault();
+          event.stopPropagation();
+          void this.reorderSameLevel();
+        }
+        this.clearDropState();
+        this.scheduleUntrack(2000);
+      },
+      true,
+    );
+    container.addEventListener(
+      "dragend",
+      () => {
+        this.clearDropState();
+        this.scheduleUntrack(2000);
+      },
+      true,
+    );
+  }
+
+  /** 只在同级兄弟项之间给出插入指示；跨层级交给 Obsidian 原生移动。 */
+  private onDragOver(event: DragEvent): void {
+    if (!this.draggingPath || !this.dragParentPath) return;
+    const target =
+      event.target instanceof HTMLElement
+        ? event.target.closest<HTMLElement>(".tree-item[data-path]")
+        : null;
+    const path = target?.getAttribute("data-path");
+    if (!target || !path || path === this.draggingPath) {
+      this.clearDropIndicator();
+      return;
     }
+    if (parentPathOf(path) !== this.dragParentPath) {
+      this.clearDropIndicator();
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    const side = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    this.dropTargetPath = path;
+    this.dropSide = side;
+    if (this.dropIndicatorEl !== target) {
+      this.clearDropIndicator();
+      this.dropIndicatorEl = target;
+    }
+    target.dataset.prioritySorterDrop = side;
+    event.preventDefault();
+  }
+
+  private clearDropIndicator(): void {
+    if (this.dropIndicatorEl) delete this.dropIndicatorEl.dataset.prioritySorterDrop;
+    this.dropIndicatorEl = null;
+  }
+
+  private clearDropState(): void {
+    this.clearDropIndicator();
+    this.draggingPath = null;
+    this.dragParentPath = null;
+    this.dropTargetPath = null;
+    this.dropSide = null;
+  }
+
+  /** 同级拖拽：按落点重排该层 priority（1..N）。 */
+  private async reorderSameLevel(): Promise<void> {
+    if (!this.draggingPath || !this.dropTargetPath || !this.dropSide) return;
+    if (!this.dragParentPath) return;
+    const parent = this.app.vault.getAbstractFileByPath(this.dragParentPath);
+    if (!(parent instanceof TFolder)) return;
+    const draggedName = this.draggingPath.split("/").pop() ?? "";
+    const targetName = this.dropTargetPath.split("/").pop() ?? "";
+    const items = this.collectNumberedChildren(parent);
+    const order = sortedByPriority(items)
+      .map((item) => item.name)
+      .filter((name) => name !== draggedName);
+    if (!order.includes(targetName)) return;
+    const index = order.indexOf(targetName) + (this.dropSide === "after" ? 1 : 0);
+    order.splice(index, 0, draggedName);
+    await this.applyPlan(planFromOrder(items, order), items, null);
   }
 
   private startTracking(path: string, autoRemoveMs: number | null = null): void {
@@ -563,6 +655,7 @@ export default class PrioritySorterPlugin extends Plugin {
     }
     this.trackedPath = null;
     this.clearMarks();
+    this.clearDropState();
   }
 
   private clearMarks(): void {

@@ -1,1 +1,21 @@
-/* 拖动落点提示直接复用 Obsidian 原生 is-being-dragged class，本插件不注入样式。 */
+/* 拖动落点提示复用 Obsidian 原生 is-being-dragged class；这里只定义同级插入位置指示线。 */
+.tree-item[data-priority-sorter-drop] {
+  position: relative;
+}
+.tree-item[data-priority-sorter-drop="before"] > .tree-item-self::before,
+.tree-item[data-priority-sorter-drop="after"] > .tree-item-self::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 1;
+  border-radius: 2px;
+  background: var(--interactive-accent);
+}
+.tree-item[data-priority-sorter-drop="before"] > .tree-item-self::before {
+  top: -1px;
+}
+.tree-item[data-priority-sorter-drop="after"] > .tree-item-self::after {
+  bottom: -1px;
+}

@@ -59,3 +59,20 @@ export function planAppend<T extends PriorityItem>(
   }
   return new Map([[newName, max + 1]]);
 }
+
+/**
+ * 按给定名称顺序连续编号（同级拖拽重排用）。
+ * 不在 names 中的项不写入；names 中找不到的名字忽略。
+ */
+export function planFromOrder<T extends PriorityItem>(
+  items: T[],
+  names: string[],
+): Map<string, number> {
+  const known = new Set(items.map((item) => item.name));
+  const plan = new Map<string, number>();
+  for (const name of names) {
+    if (!known.has(name)) continue;
+    plan.set(name, plan.size + 1);
+  }
+  return plan;
+}

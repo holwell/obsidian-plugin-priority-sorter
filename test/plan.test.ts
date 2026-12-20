@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   planAppend,
+  planFromOrder,
   planTopInsert,
   renumber,
   sortedByPriority,
@@ -83,5 +84,23 @@ describe("planAppend", () => {
   it("没有已有序号时从 1 开始", () => {
     const plan = planAppend([{ name: "x", priority: null }], "new");
     assert.deepEqual([...plan.entries()], [["new", 1]]);
+  });
+});
+
+describe("planFromOrder", () => {
+  it("按给定顺序编号，忽略未知名字", () => {
+    const plan = planFromOrder(
+      [
+        { name: "a", priority: 1 },
+        { name: "b", priority: 2 },
+        { name: "c", priority: 3 },
+      ],
+      ["c", "x", "a", "b"],
+    );
+    assert.deepEqual([...plan.entries()], [
+      ["c", 1],
+      ["a", 2],
+      ["b", 3],
+    ]);
   });
 });
