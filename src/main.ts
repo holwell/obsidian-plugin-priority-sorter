@@ -414,18 +414,22 @@ export default class PrioritySorterPlugin extends Plugin {
     if (!isManagedPath(file.path)) return;
     const fm = this.frontmatterOf(file);
     if (readType(fm) !== "note" || readPriority(fm) !== null) return;
-    const parent = file.parent;
+    // README.md 代表其所在文件夹，序号应用在父文件夹的层级上。
+    const isReadme = file.name === "README.md";
+    if (isReadme && !file.parent) return;
+    const parent = isReadme ? file.parent?.parent : file.parent;
     if (!parent) return;
+    const newName = isReadme ? file.parent!.name : file.name;
 
     const existing = this.collectNumberedChildren(parent).filter(
-      (item) => item.name !== file.name,
+      (item) => item.name !== newName,
     );
     // 根目录：新 note 追加到已有 priority 项尾部；子目录：置顶。
     const plan =
       parent.path === "/"
-        ? planAppend(existing, file.name)
-        : planTopInsert(existing, file.name);
-    await this.applyPlan(plan, existing, file);
+        ? planAppend(existing, newName)
+        : planTopInsert(existing, newName);
+    await this.applyPlan(plan, existing, file, newName);
   }
 
   private async renumberParent(parent: TFolder | null): Promise<void> {
@@ -439,10 +443,11 @@ export default class PrioritySorterPlugin extends Plugin {
     plan: Map<string, number>,
     items: NumberedChild[],
     addedFile: TFile | null,
+    addedName?: string,
   ): Promise<void> {
     for (const [name, value] of plan) {
       const target =
-        name === addedFile?.name
+        name === (addedName ?? addedFile?.name)
           ? addedFile
           : items.find((item) => item.name === name)?.target;
       if (!target) continue;
@@ -478,8 +483,17 @@ export default class PrioritySorterPlugin extends Plugin {
     const path = normalizePath(`${base}/README.md`);
     if (this.app.vault.getAbstractFileByPath(path)) return;
     try {
-      await this.app.vault.create(path, "---\ntype: note\npriority: 1\n---\n");
-      await this.renumberParent(folder.parent);
+      const isRoot = folder.parent?.path === "/";
+      const content = isRoot
+        ? "---\ntype: note\n---\n"
+        : "---\ntype: note\npriority: 1\n---\n";
+      const created = await this.app.vault.create(path, content);
+      if (isRoot) {
+        // 根目录不置顶：等 metadataCache 就绪后走 assignPriority 的追加逻辑。
+        this.schedule(`assign:${created.path}`, () => void this.assignPriority(created), 300);
+      } else {
+        await this.renumberParent(folder.parent);
+      }
     } catch (error) {
       console.warn(
         `[priority-sorter] 创建 README 失败 ${path}：${
