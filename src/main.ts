@@ -92,6 +92,7 @@ export default class PrioritySorterPlugin extends Plugin {
   private trackedSelfStyle: Record<string, string> = {};
   private originalNodeStyle = new Map<string, string>();
   private originalSelfStyle = new Map<string, string>();
+  private readonly styledElements = new Set<HTMLElement>();
 
   async onload(): Promise<void> {
     await this.loadPluginSettings();
@@ -526,7 +527,8 @@ export default class PrioritySorterPlugin extends Plugin {
             : null;
         const path = target?.getAttribute("data-path");
         if (!path || !target) return;
-        this.trackedPath = path;
+        // 开始新的拖动前先还原上一次标记，避免多个元素永久残留样式。
+        this.trackPath(path, null);
         this.baselineNodeClasses = Array.from(target.classList);
         const self = this.selfOf(target);
         this.baselineSelfClasses = self ? Array.from(self.classList) : [];
@@ -641,6 +643,10 @@ export default class PrioritySorterPlugin extends Plugin {
     this.trackedSelfStyle = {};
     this.originalNodeStyle.clear();
     this.originalSelfStyle.clear();
+    for (const el of this.styledElements) {
+      restoreInlineStyle(el, this.originalNodeStyle);
+    }
+    this.styledElements.clear();
   }
 
   private clearTrackedClass(): void {
@@ -658,6 +664,8 @@ export default class PrioritySorterPlugin extends Plugin {
       }
       restoreInlineStyle(node, this.originalNodeStyle);
       if (self) restoreInlineStyle(self, this.originalSelfStyle);
+      this.styledElements.delete(node);
+      if (self) this.styledElements.delete(self);
       return;
     }
   }
@@ -676,8 +684,10 @@ export default class PrioritySorterPlugin extends Plugin {
         for (const cls of this.trackedSelfClasses) self.classList.add(cls);
       }
       applyInlineStyle(node, this.trackedNodeStyle, this.originalNodeStyle);
+      this.styledElements.add(node);
       if (self) {
         applyInlineStyle(self, this.trackedSelfStyle, this.originalSelfStyle);
+        this.styledElements.add(self);
       }
       if (scroll) node.scrollIntoView({ block: "nearest" });
       return;
