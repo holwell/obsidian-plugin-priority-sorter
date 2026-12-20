@@ -130,7 +130,7 @@ export default class PrioritySorterPlugin extends Plugin {
             const items = original.call(this, folder);
             const mode = plugin.activeSortMode();
             if (mode === "") return items;
-            return plugin.sortItems(items, mode);
+            return plugin.sortItems(items, mode, folder.path === "/");
           };
         },
         setSortOrder(original) {
@@ -242,7 +242,11 @@ export default class PrioritySorterPlugin extends Plugin {
 
   // ---------------------------------------------------------------- 排序比较
 
-  private sortItems(items: FileTreeItem[], mode: SortMode): FileTreeItem[] {
+  private sortItems(
+    items: FileTreeItem[],
+    mode: SortMode,
+    isRoot: boolean,
+  ): FileTreeItem[] {
     // README.md 是文件夹自身的绑定笔记，不参与同级排序，固定置顶。
     const wrapped = items.map((item) => ({ item, name: item.file.name }));
     const pinned = pinReadmeFirst(wrapped)
@@ -253,7 +257,7 @@ export default class PrioritySorterPlugin extends Plugin {
       item,
       value: this.sortValueOf(item.file),
     }));
-    values.sort((a, b) => compareSortValues(a.value, b.value, mode));
+    values.sort((a, b) => compareSortValues(a.value, b.value, mode, { isRoot }));
     return [...pinned, ...values.map((v) => v.item)];
   }
 
