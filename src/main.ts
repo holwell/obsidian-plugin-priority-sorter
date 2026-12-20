@@ -16,6 +16,7 @@ import {
 } from "obsidian";
 import { reorder } from "obsidian-frontmatter-order";
 import { compareSortValues, type SortMode, type SortValue } from "./sort/compare.ts";
+import { pinReadmeFirst } from "./sort/pin.ts";
 import { planTopInsert, renumber, type PriorityItem } from "./priority/plan.ts";
 import {
   DEFAULT_SETTINGS,
@@ -242,12 +243,18 @@ export default class PrioritySorterPlugin extends Plugin {
   // ---------------------------------------------------------------- 排序比较
 
   private sortItems(items: FileTreeItem[], mode: SortMode): FileTreeItem[] {
-    const values = items.map((item) => ({
+    // README.md 是文件夹自身的绑定笔记，不参与同级排序，固定置顶。
+    const wrapped = items.map((item) => ({ item, name: item.file.name }));
+    const pinned = pinReadmeFirst(wrapped)
+      .filter((entry) => entry.name === "README.md")
+      .map((entry) => entry.item);
+    const rest = wrapped.filter((entry) => entry.name !== "README.md");
+    const values = rest.map(({ item }) => ({
       item,
       value: this.sortValueOf(item.file),
     }));
     values.sort((a, b) => compareSortValues(a.value, b.value, mode));
-    return values.map((v) => v.item);
+    return [...pinned, ...values.map((v) => v.item)];
   }
 
   private sortValueOf(file: TAbstractFile): SortValue {
@@ -302,6 +309,25 @@ export default class PrioritySorterPlugin extends Plugin {
     this.registerEvent(
       this.app.metadataCache.on("changed", (file) => {
         if (!(file instanceof TFile)) return;
+        if (!isManagedPath(file.path)) return;
+
+        // 自定义排序依赖 frontmatter，原生文件树不会因 frontmatter 变化重排；
+        // 这里防抖后主动 sort 一次。metadataCache.changed 在文件保存后触发，
+        // 不是每次按键，开销可控。
+        if (this.activeSortMode() !== "") {
+          this.schedule("sort:tree", () => {
+            try {
+              this.getExplorerView()?.sort();
+            } catch (error) {
+              console.warn(
+                `[priority-sorter] 文件树重排失败：${
+                  error instanceof Error ? error.message : String(error)
+                }`,
+              );
+            }
+          }, 300);
+        }
+
         const fm = this.frontmatterOf(file);
         if (readType(fm) !== "note" || readPriority(fm) !== null) return;
         this.schedule(`assign:${file.path}`, () => void this.assignPriority(file), 600);
@@ -335,6 +361,8 @@ export default class PrioritySorterPlugin extends Plugin {
         if (readType(fm) !== "note") continue;
         out.push({ name: child.name, target: readme, priority: readPriority(fm) });
       } else if (child instanceof TFile) {
+        // README.md 代表父文件夹，不参与父文件夹内部的序号分配。
+        if (child.name === "README.md") continue;
         const fm = this.frontmatterOf(child);
         if (readType(fm) !== "note") continue;
         out.push({ name: child.name, target: child, priority: readPriority(fm) });

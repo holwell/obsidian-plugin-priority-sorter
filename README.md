@@ -6,7 +6,8 @@ Obsidian 文件资源管理器排序插件：按 frontmatter `priority` 或 `cti
 
 - 在文件资源管理器的排序菜单中增加 **按 priority 排序** 与 **按 ctime 排序** 两项；原生排序方式照常保留。
 - `priority` 采用序号语义：`1` 是第 1 位。缺 `priority` 的文件、没有 README 的文件夹排在顶端。
-- 新建文件夹时自动在文件夹内创建 `README.md`（`type: note`），作为该文件夹的排序载体。
+- 修改 frontmatter 后 300ms 自动重排文件树，无需手动点排序。
+- 新建文件夹时自动在文件夹内创建 `README.md`（`type: note`），作为该文件夹的排序载体。README 不参与所在文件夹内部的 priority 排序，固定置顶。
 - 普通文件在 `type` 变成 `note` 时自动置顶分配 `priority`，同级已有项序号后移；短时新建合并为一次重排。
 - 不排序 FSRS 卡片，不给卡片写 `priority`；不改文件名、不移动文件。
 - 不提供拖拽排序（v0.2 预留）与紧凑目录树 CSS（用 vault CSS snippet）。
