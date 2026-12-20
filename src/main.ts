@@ -15,6 +15,11 @@ import {
   TFolder,
 } from "obsidian";
 import { reorder } from "obsidian-frontmatter-order";
+import {
+  isManagedFolderPath,
+  isManagedPath,
+  parentPathOf,
+} from "./lib/paths.ts";
 import { compareSortValues, type SortMode, type SortValue } from "./sort/compare.ts";
 import { pinReadmeFirst } from "./sort/pin.ts";
 import {
@@ -49,14 +54,6 @@ const SORT_IDS: Record<SortMode, string> = {
   priority: "priority-sorter-priority",
   ctime: "priority-sorter-ctime",
 };
-
-function isManagedPath(path: string): boolean {
-  const normalized = path.replace(/\\/g, "/").replace(/^\/+/, "");
-  if (!normalized.toLowerCase().endsWith(".md")) return false;
-  return normalized
-    .split("/")
-    .every((segment) => segment === "" || !segment.startsWith("."));
-}
 
 function readType(fm: Record<string, unknown> | undefined): string {
   const raw = fm?.type;
@@ -343,10 +340,11 @@ export default class PrioritySorterPlugin extends Plugin {
     );
     this.registerEvent(
       this.app.vault.on("delete", (file) => {
-        const parent = file.parent;
-        if (!parent) return;
-        this.schedule(`renumber:${parent.path}`, () => {
-          void this.renumberParent(parent);
+        // 删除事件里 file.parent 可能已失效，按路径重新取父目录。
+        const parentPath = file.parent?.path ?? parentPathOf(file.path);
+        this.schedule(`renumber:${parentPath}`, () => {
+          const current = this.app.vault.getAbstractFileByPath(parentPath);
+          void this.renumberParent(current instanceof TFolder ? current : null);
         }, 600);
       }),
     );
@@ -474,7 +472,7 @@ export default class PrioritySorterPlugin extends Plugin {
 
   private async createReadme(folder: TFolder): Promise<void> {
     if (!this.settings.createReadmeOnFolderCreate) return;
-    if (!isManagedPath(folder.path)) return;
+    if (!isManagedFolderPath(folder.path)) return;
     if (this.readmeOf(folder)) return;
     const base = folder.path === "/" ? "" : folder.path.replace(/\/+$/, "");
     const path = normalizePath(`${base}/README.md`);
