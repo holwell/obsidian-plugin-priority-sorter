@@ -79,6 +79,12 @@ export default class PrioritySorterPlugin extends Plugin {
   private explorerPatched = false;
   private readonly timers = new Map<string, number>();
   private writeQueue: Promise<void> = Promise.resolve();
+  /** 拖动落点提示：只用自有 class，绝不改 Obsidian 原生 class/内联样式。 */
+  private trackedPath: string | null = null;
+  private trackedTimer: number | null = null;
+  private trackedInterval: number | null = null;
+  private readonly markedElements = new Set<HTMLElement>();
+  private explorerListenersAttached = false;
 
   async onload(): Promise<void> {
     await this.loadPluginSettings();
@@ -90,6 +96,7 @@ export default class PrioritySorterPlugin extends Plugin {
 
   onunload(): void {
     this.unpatch();
+    this.untrack();
     for (const id of this.timers.values()) window.clearTimeout(id);
     this.timers.clear();
   }
@@ -147,6 +154,7 @@ export default class PrioritySorterPlugin extends Plugin {
         },
       });
       this.explorerUninstallers.set(proto, uninstaller);
+      this.attachExplorerListeners(view);
     };
 
     applyPatch(this.getExplorerView());
@@ -233,6 +241,7 @@ export default class PrioritySorterPlugin extends Plugin {
           .onClick(async () => {
             await this.setActiveSort(mode);
             this.getExplorerView()?.sort();
+            this.applyMark();
           });
       });
     }
@@ -317,6 +326,7 @@ export default class PrioritySorterPlugin extends Plugin {
           this.schedule("sort:tree", () => {
             try {
               this.getExplorerView()?.sort();
+              this.applyMark();
             } catch (error) {
               console.warn(
                 `[priority-sorter] 文件树重排失败：${
@@ -341,6 +351,10 @@ export default class PrioritySorterPlugin extends Plugin {
     );
     this.registerEvent(
       this.app.vault.on("rename", (file, oldPath) => {
+        if (this.trackedPath === oldPath) {
+          this.trackedPath = file.path;
+          this.applyMark();
+        }
         if (!movedAcrossFolders(oldPath, file.path)) return;
         const target =
           file instanceof TFolder
@@ -481,7 +495,100 @@ export default class PrioritySorterPlugin extends Plugin {
       void this.renumberParent(oldParent instanceof TFolder ? oldParent : null);
     }, 600);
     // clearPriority 会触发 metadataCache.changed，那里会按新层级重新分配。
-    // 从拖动开始就持续标记同一项，直到落位后再延迟消失。
+    // 文件夹移动时视觉目标是文件夹本身，不是 README。
+    const displayPath =
+      target.name === "README.md"
+        ? target.parent?.path ?? target.path
+        : target.path;
+    this.startTracking(displayPath);
+  }
+
+  private attachExplorerListeners(view: FileExplorerViewLike): void {
+    if (this.explorerListenersAttached) return;
+    const container = (view as unknown as { containerEl?: HTMLElement }).containerEl;
+    if (!container) return;
+    this.explorerListenersAttached = true;
+    container.addEventListener(
+      "dragstart",
+      (event) => {
+        const target =
+          event.target instanceof HTMLElement
+            ? event.target.closest<HTMLElement>("[data-path]")
+            : null;
+        const path = target?.getAttribute("data-path");
+        if (path) this.startTracking(path);
+      },
+      true,
+    );
+    for (const type of ["dragend", "drop"] as const) {
+      container.addEventListener(type, () => this.scheduleUntrack(2000), true);
+    }
+  }
+
+  private startTracking(path: string): void {
+    this.clearMarks();
+    if (this.trackedTimer !== null) window.clearTimeout(this.trackedTimer);
+    if (this.trackedInterval !== null) window.clearInterval(this.trackedInterval);
+    this.trackedPath = path;
+    this.applyMark(true);
+    this.trackedInterval = window.setInterval(() => this.applyMark(), 100);
+    // 兜底：即使 drop 没捕获，5s 后也一定清理。
+    this.schedule("track-watchdog", () => this.untrack(), 5000);
+  }
+
+  private scheduleUntrack(delay: number): void {
+    const watchdog = this.timers.get("track-watchdog");
+    if (watchdog !== undefined) {
+      window.clearTimeout(watchdog);
+      this.timers.delete("track-watchdog");
+    }
+    if (this.trackedTimer !== null) window.clearTimeout(this.trackedTimer);
+    this.trackedTimer = window.setTimeout(() => this.untrack(), delay);
+  }
+
+  private untrack(): void {
+    const watchdog = this.timers.get("track-watchdog");
+    if (watchdog !== undefined) {
+      window.clearTimeout(watchdog);
+      this.timers.delete("track-watchdog");
+    }
+    if (this.trackedTimer !== null) {
+      window.clearTimeout(this.trackedTimer);
+      this.trackedTimer = null;
+    }
+    if (this.trackedInterval !== null) {
+      window.clearInterval(this.trackedInterval);
+      this.trackedInterval = null;
+    }
+    this.trackedPath = null;
+    this.clearMarks();
+  }
+
+  private clearMarks(): void {
+    for (const el of this.markedElements) el.classList.remove("priority-sorter-moved");
+    this.markedElements.clear();
+  }
+
+  private applyMark(scroll = false): void {
+    if (!this.trackedPath) return;
+    const view = this.getExplorerView() as unknown as {
+      containerEl?: HTMLElement;
+    } | null;
+    const root = view?.containerEl ?? document;
+    for (const node of Array.from(root.querySelectorAll<HTMLElement>("[data-path]"))) {
+      if (node.getAttribute("data-path") !== this.trackedPath) continue;
+      node.classList.add("priority-sorter-moved");
+      this.markedElements.add(node);
+      const self = node.classList.contains("tree-item-self")
+        ? node
+        : node.querySelector<HTMLElement>(".tree-item-self");
+      if (self) {
+        self.classList.add("priority-sorter-moved");
+        this.markedElements.add(self);
+      }
+      if (scroll) node.scrollIntoView({ block: "nearest" });
+      return;
+    }
   }
 
   private async clearPriority(file: TFile): Promise<void> {

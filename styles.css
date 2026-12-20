@@ -1,1 +1,24 @@
-/* 拖动反馈沿用 Obsidian 原生拖拽 class，本插件不额外注入样式。 */
+/* 拖动落点提示：只用插件自有 class，不触碰 Obsidian 原生状态。 */
+@keyframes priority-sorter-moved-flash {
+  0% {
+    background-color: var(--background-modifier-hover);
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: -2px;
+  }
+  70% {
+    background-color: var(--background-modifier-hover);
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: -2px;
+  }
+  100% {
+    background-color: transparent;
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+  }
+}
+
+.priority-sorter-moved > .tree-item-self,
+.priority-sorter-moved.tree-item-self {
+  animation: priority-sorter-moved-flash 1.5s ease-out;
+  border-radius: var(--radius-s);
+}
