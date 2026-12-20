@@ -475,12 +475,39 @@ export default class PrioritySorterPlugin extends Plugin {
   /** 跨层级移动：清掉旧 priority，让新层级按新建规则重新分配。 */
   private async relocate(target: TFile, oldPath: string): Promise<void> {
     const oldParentPath = parentPathOf(oldPath);
+    // 文件夹的 README 移动后，视觉上高亮的是文件夹本身。
+    const displayPath =
+      target.name === "README.md"
+        ? target.parent?.path ?? target.path
+        : target.path;
     await this.enqueueWrite(() => this.clearPriority(target));
     this.schedule(`renumber:${oldParentPath}`, () => {
       const oldParent = this.app.vault.getAbstractFileByPath(oldParentPath);
       void this.renumberParent(oldParent instanceof TFolder ? oldParent : null);
     }, 600);
     // clearPriority 会触发 metadataCache.changed，那里会按新层级重新分配。
+    // 等重分配与 view.sort() 完成后再定位并闪烁目标项。
+    this.flashMoved(displayPath);
+  }
+
+  /** 在文件树中滚动到目标并短暂高亮，解决拖动后找不到落点的问题。 */
+  private flashMoved(path: string): void {
+    this.schedule(`flash:${path}`, () => {
+      const view = this.getExplorerView() as unknown as {
+        containerEl?: HTMLElement;
+      } | null;
+      const root = view?.containerEl ?? document;
+      const nodes = Array.from(root.querySelectorAll<HTMLElement>("[data-path]"));
+      for (const node of nodes) {
+        if (node.getAttribute("data-path") !== path) continue;
+        node.classList.add("priority-sorter-flash");
+        node.scrollIntoView({ block: "nearest" });
+        window.setTimeout(() => {
+          node.classList.remove("priority-sorter-flash");
+        }, 1600);
+        return;
+      }
+    }, 900);
   }
 
   private async clearPriority(file: TFile): Promise<void> {
