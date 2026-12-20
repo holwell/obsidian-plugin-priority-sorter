@@ -25,3 +25,8 @@ export function parentPathOf(path: string): string {
   const index = normalized.lastIndexOf("/");
   return index <= 0 ? "/" : normalized.slice(0, index);
 }
+
+/** 是否为跨层级移动（同一文件夹内改名不算）。 */
+export function movedAcrossFolders(oldPath: string, newPath: string): boolean {
+  return parentPathOf(oldPath) !== parentPathOf(newPath);
+}

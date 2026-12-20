@@ -18,6 +18,7 @@ import { reorder } from "obsidian-frontmatter-order";
 import {
   isManagedFolderPath,
   isManagedPath,
+  movedAcrossFolders,
   parentPathOf,
 } from "./lib/paths.ts";
 import { compareSortValues, type SortMode, type SortValue } from "./sort/compare.ts";
@@ -339,6 +340,21 @@ export default class PrioritySorterPlugin extends Plugin {
       }),
     );
     this.registerEvent(
+      this.app.vault.on("rename", (file, oldPath) => {
+        if (!movedAcrossFolders(oldPath, file.path)) return;
+        const target =
+          file instanceof TFolder
+            ? this.readmeOf(file)
+            : file instanceof TFile
+              ? file
+              : null;
+        if (!target) return;
+        this.schedule(`move:${target.path}`, () => {
+          void this.relocate(target, oldPath);
+        }, 600);
+      }),
+    );
+    this.registerEvent(
       this.app.vault.on("delete", (file) => {
         // 删除事件里 file.parent 可能已失效，按路径重新取父目录。
         const parentPath = file.parent?.path ?? parentPathOf(file.path);
@@ -453,6 +469,37 @@ export default class PrioritySorterPlugin extends Plugin {
       if (!target) continue;
       if (readPriority(this.frontmatterOf(target)) === value) continue;
       await this.enqueueWrite(() => this.setPriority(target, value));
+    }
+  }
+
+  /** 跨层级移动：清掉旧 priority，让新层级按新建规则重新分配。 */
+  private async relocate(target: TFile, oldPath: string): Promise<void> {
+    const oldParentPath = parentPathOf(oldPath);
+    await this.enqueueWrite(() => this.clearPriority(target));
+    this.schedule(`renumber:${oldParentPath}`, () => {
+      const oldParent = this.app.vault.getAbstractFileByPath(oldParentPath);
+      void this.renumberParent(oldParent instanceof TFolder ? oldParent : null);
+    }, 600);
+    // clearPriority 会触发 metadataCache.changed，那里会按新层级重新分配。
+  }
+
+  private async clearPriority(file: TFile): Promise<void> {
+    try {
+      await this.app.fileManager.processFrontMatter(file, (raw: unknown) => {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+        const fm = raw as Record<string, unknown>;
+        if (!Object.prototype.hasOwnProperty.call(fm, "priority")) return;
+        delete fm.priority;
+        const ordered = reorder(fm);
+        for (const key of Object.keys(fm)) delete fm[key];
+        Object.assign(fm, ordered);
+      });
+    } catch (error) {
+      console.warn(
+        `[priority-sorter] 清除 priority 失败 ${file.path}：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 
