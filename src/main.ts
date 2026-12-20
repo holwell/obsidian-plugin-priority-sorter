@@ -82,6 +82,7 @@ export default class PrioritySorterPlugin extends Plugin {
   /** 拖动开始到落位后持续标记的项（跨 DOM 重绘）。 */
   private trackedPath: string | null = null;
   private trackedTimer: number | null = null;
+  private trackedInterval: number | null = null;
   private explorerListenersAttached = false;
   private baselineNodeClasses: string[] = [];
   private baselineSelfClasses: string[] = [];
@@ -525,15 +526,23 @@ export default class PrioritySorterPlugin extends Plugin {
         this.baselineNodeClasses = Array.from(target.classList);
         const self = this.selfOf(target);
         this.baselineSelfClasses = self ? Array.from(self.classList) : [];
-        // Obsidian 在 dragstart 之后才加原生拖拽 class，稍后取差集。
-        window.setTimeout(() => this.captureDragClasses(target, path), 50);
+        // Obsidian 原生拖拽 class 的添加时机不固定，多次采样并合并。
+        for (const delay of [0, 50, 150]) {
+          this.schedule(`capture:${path}:${delay}`, () => {
+            this.captureDragClasses(path);
+          }, delay);
+        }
       },
       true,
     );
     for (const type of ["dragend", "drop"] as const) {
       container.addEventListener(
         type,
-        () => this.scheduleUntrack(2000),
+        () => {
+          // 落位瞬间立刻恢复标记，不等后续重排。
+          this.applyTracked();
+          this.scheduleUntrack(2000);
+        },
         true,
       );
     }
@@ -546,16 +555,26 @@ export default class PrioritySorterPlugin extends Plugin {
   }
 
   /** 取 Obsidian 自己在 dragstart 时加上的 class，原样延续，不引入自定义样式。 */
-  private captureDragClasses(node: HTMLElement, path: string): void {
+  private captureDragClasses(path: string): void {
     if (this.trackedPath !== path) return;
-    const self = this.selfOf(node);
-    this.trackedNodeClasses = addedClassNames(
-      node.classList,
-      this.baselineNodeClasses,
+    const view = this.getExplorerView() as unknown as {
+      containerEl?: HTMLElement;
+    } | null;
+    const root = view?.containerEl ?? document;
+    const node = Array.from(root.querySelectorAll<HTMLElement>("[data-path]")).find(
+      (candidate) => candidate.getAttribute("data-path") === path,
     );
-    this.trackedSelfClasses = self
-      ? addedClassNames(self.classList, this.baselineSelfClasses)
-      : [];
+    if (!node) return;
+    const self = this.selfOf(node);
+    // 合并多次采样，避免 Obsidian 晚加 class 时漏掉。
+    for (const cls of addedClassNames(node.classList, this.baselineNodeClasses)) {
+      if (!this.trackedNodeClasses.includes(cls)) this.trackedNodeClasses.push(cls);
+    }
+    if (self) {
+      for (const cls of addedClassNames(self.classList, this.baselineSelfClasses)) {
+        if (!this.trackedSelfClasses.includes(cls)) this.trackedSelfClasses.push(cls);
+      }
+    }
     this.applyTracked();
   }
 
@@ -567,6 +586,8 @@ export default class PrioritySorterPlugin extends Plugin {
     this.clearTrackedClass();
     this.trackedPath = path;
     this.applyTracked(true);
+    if (this.trackedInterval !== null) window.clearInterval(this.trackedInterval);
+    this.trackedInterval = window.setInterval(() => this.applyTracked(), 100);
     if (autoRemoveMs !== null) this.scheduleUntrack(autoRemoveMs);
   }
 
@@ -579,6 +600,10 @@ export default class PrioritySorterPlugin extends Plugin {
     if (this.trackedTimer !== null) {
       window.clearTimeout(this.trackedTimer);
       this.trackedTimer = null;
+    }
+    if (this.trackedInterval !== null) {
+      window.clearInterval(this.trackedInterval);
+      this.trackedInterval = null;
     }
     this.clearTrackedClass();
     this.trackedPath = null;
