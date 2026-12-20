@@ -19,3 +19,14 @@
 [data-priority-sorter-drop="after"]::after {
   bottom: -1px;
 }
+
+/* 文件夹绑定 README：隐藏各文件夹内的 README 行（根目录 README.md 是普通笔记，不隐藏）。 */
+.priority-sorter-hide-readme [data-path$="/README.md"] {
+  display: none !important;
+}
+
+/* 隐藏 README 时，打开 README 高亮其绑定的文件夹行。 */
+.priority-sorter-active-folder {
+  background-color: var(--nav-item-background-active, var(--background-modifier-hover));
+  color: var(--nav-item-color-active, var(--text-normal));
+}

@@ -19,6 +19,7 @@ export class PrioritySorterSettingTab extends PluginSettingTab {
           s.enabled = v;
           await this.plugin.savePluginSettings();
           this.plugin.repatch();
+          this.plugin.refreshFolderReadme();
         }),
       );
 
@@ -55,6 +56,27 @@ export class PrioritySorterSettingTab extends PluginSettingTab {
         toggle.setValue(s.createReadmeOnFolderCreate).onChange(async (v) => {
           s.createReadmeOnFolderCreate = v;
           await this.plugin.savePluginSettings();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName("点击文件夹打开 README")
+      .setDesc("点击文件夹标题时打开其内部 README.md；展开/折叠仍点箭头。")
+      .addToggle((toggle) =>
+        toggle.setValue(s.openReadmeOnFolderClick).onChange(async (v) => {
+          s.openReadmeOnFolderClick = v;
+          await this.plugin.savePluginSettings();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName("在文件树隐藏 README")
+      .setDesc("隐藏各文件夹的 README.md；打开 README 时高亮其对应文件夹。")
+      .addToggle((toggle) =>
+        toggle.setValue(s.hideReadme).onChange(async (v) => {
+          s.hideReadme = v;
+          await this.plugin.savePluginSettings();
+          this.plugin.refreshFolderReadme();
         }),
       );
   }

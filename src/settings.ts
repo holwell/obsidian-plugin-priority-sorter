@@ -9,6 +9,8 @@ export interface PluginSettings {
   activeSort: SortModeSetting;
   autoAssignPriority: boolean;
   createReadmeOnFolderCreate: boolean;
+  openReadmeOnFolderClick: boolean;
+  hideReadme: boolean;
 }
 
 export const DEFAULT_SETTINGS: PluginSettings = {
@@ -16,6 +18,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   activeSort: "",
   autoAssignPriority: true,
   createReadmeOnFolderCreate: true,
+  openReadmeOnFolderClick: true,
+  hideReadme: true,
 };
 
 export function normalizeSettings(raw: unknown): PluginSettings {
@@ -33,6 +37,12 @@ export function normalizeSettings(raw: unknown): PluginSettings {
   }
   if (typeof obj.createReadmeOnFolderCreate === "boolean") {
     out.createReadmeOnFolderCreate = obj.createReadmeOnFolderCreate;
+  }
+  if (typeof obj.openReadmeOnFolderClick === "boolean") {
+    out.openReadmeOnFolderClick = obj.openReadmeOnFolderClick;
+  }
+  if (typeof obj.hideReadme === "boolean") {
+    out.hideReadme = obj.hideReadme;
   }
   return out;
 }

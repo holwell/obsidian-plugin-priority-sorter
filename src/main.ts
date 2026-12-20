@@ -53,6 +53,8 @@ interface NumberedChild extends PriorityItem {
 }
 
 const CUSTOM_SORT_SECTION = "priority-sorter-sort";
+const README_HIDE_CLASS = "priority-sorter-hide-readme";
+const README_ACTIVE_FOLDER_CLASS = "priority-sorter-active-folder";
 const SORT_IDS: Record<SortMode, string> = {
   priority: "priority-sorter-priority",
   ctime: "priority-sorter-ctime",
@@ -61,6 +63,11 @@ const SORT_IDS: Record<SortMode, string> = {
 function readType(fm: Record<string, unknown> | undefined): string {
   const raw = fm?.type;
   return typeof raw === "string" ? raw.trim().toLowerCase() : "";
+}
+
+/** 是否是某个文件夹的绑定 README（根目录下的 README.md 只是普通笔记）。 */
+function isFolderReadmePath(path: string): boolean {
+  return path.includes("/") && path.split("/").pop() === "README.md";
 }
 
 function readPriority(fm: Record<string, unknown> | undefined): number | null {
@@ -86,7 +93,9 @@ export default class PrioritySorterPlugin extends Plugin {
   private trackedTimer: number | null = null;
   private trackedInterval: number | null = null;
   private readonly markedElements = new Set<HTMLElement>();
-  private explorerListenersAttached = false;
+  private explorerContainerEl: HTMLElement | null = null;
+  private readonly attachedContainers = new WeakSet<HTMLElement>();
+  private readonly activeFolderMarks = new Set<HTMLElement>();
   private draggingPath: string | null = null;
   private dragParentPath: string | null = null;
   private dropTargetPath: string | null = null;
@@ -106,6 +115,8 @@ export default class PrioritySorterPlugin extends Plugin {
     this.unpatch();
     this.readmeObserver?.disconnect();
     this.readmeObserver = null;
+    this.explorerContainerEl?.classList.remove(README_HIDE_CLASS);
+    this.clearActiveFolderMarks();
     this.untrack();
     for (const id of this.timers.values()) window.clearTimeout(id);
     this.timers.clear();
@@ -120,6 +131,17 @@ export default class PrioritySorterPlugin extends Plugin {
 
   async savePluginSettings(): Promise<void> {
     await this.saveData(this.settings);
+  }
+
+  /** 设置变更后重新应用 README 隐藏与文件夹高亮。 */
+  refreshFolderReadme(): void {
+    const view = this.getExplorerView() as unknown as {
+      containerEl?: HTMLElement;
+    } | null;
+    if (view?.containerEl) this.explorerContainerEl = view.containerEl;
+    this.applyReadmeVisibility();
+    if (this.explorerContainerEl) this.decorateReadmes(this.explorerContainerEl);
+    this.syncActiveReadmeFolder();
   }
 
   // ---------------------------------------------------------------- 文件树 patch
@@ -388,6 +410,17 @@ export default class PrioritySorterPlugin extends Plugin {
         }, 600);
       }),
     );
+    // 打开 README 时把文件树高亮转移到它绑定的文件夹。
+    this.registerEvent(
+      this.app.workspace.on("file-open", () => {
+        this.schedule("readme-folder-active", () => this.syncActiveReadmeFolder(true), 60);
+      }),
+    );
+    this.registerEvent(
+      this.app.workspace.on("active-leaf-change", () => {
+        this.schedule("readme-folder-active", () => this.syncActiveReadmeFolder(false), 60);
+      }),
+    );
   }
 
   /** 低频全局操作：按当前顺序把每一层连续化为 1..N。 */
@@ -514,13 +547,25 @@ export default class PrioritySorterPlugin extends Plugin {
   }
 
   private attachExplorerListeners(view: FileExplorerViewLike): void {
-    if (this.explorerListenersAttached) return;
     const container = (view as unknown as { containerEl?: HTMLElement }).containerEl;
     if (!container) return;
-    this.explorerListenersAttached = true;
+    this.explorerContainerEl = container;
+    this.applyReadmeVisibility();
     this.decorateReadmes(container);
-    this.readmeObserver = new MutationObserver(() => this.decorateReadmes(container));
+    this.syncActiveReadmeFolder();
+    if (this.attachedContainers.has(container)) return;
+    this.attachedContainers.add(container);
+    this.readmeObserver?.disconnect();
+    this.readmeObserver = new MutationObserver(() => {
+      this.decorateReadmes(container);
+      this.syncActiveReadmeFolder();
+    });
     this.readmeObserver.observe(container, { childList: true, subtree: true });
+    container.addEventListener(
+      "click",
+      (event) => this.onExplorerClick(event),
+      true,
+    );
     container.addEventListener(
       "dragstart",
       (event) => {
@@ -531,7 +576,7 @@ export default class PrioritySorterPlugin extends Plugin {
         const path = target?.getAttribute("data-path");
         if (!path) return;
         // 兜底：正常情况 README 行已被设为不可拖动，不会走到这里。
-        if (path.split("/").pop() === "README.md") {
+        if (isFolderReadmePath(path)) {
           event.preventDefault();
           event.stopPropagation();
           return;
@@ -645,12 +690,76 @@ export default class PrioritySorterPlugin extends Plugin {
     await this.applyPlan(planFromOrder(items, order), items, null);
   }
 
+  /** 点击文件夹标题打开其绑定 README；折叠箭头、重命名输入框不拦截。 */
+  private onExplorerClick(event: MouseEvent): void {
+    if (!this.settings.enabled || !this.settings.openReadmeOnFolderClick) return;
+    if (event.button !== 0) return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (!target) return;
+    if (
+      target.closest(
+        ".collapse-icon, .tree-item-icon, .clickable-icon, input, textarea, [contenteditable='true']",
+      )
+    ) {
+      return;
+    }
+    const row = target.closest<HTMLElement>("[data-path]");
+    const path = row?.getAttribute("data-path");
+    if (!path) return;
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFolder)) return;
+    const readme = this.readmeOf(file);
+    if (!readme) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const leaf = this.app.workspace.getLeaf(
+      event.ctrlKey || event.metaKey ? "tab" : false,
+    );
+    void leaf.openFile(readme);
+  }
+
+  private applyReadmeVisibility(): void {
+    const container = this.explorerContainerEl;
+    if (!container) return;
+    const hide = this.settings.enabled && this.settings.hideReadme;
+    container.classList.toggle(README_HIDE_CLASS, hide);
+  }
+
+  private clearActiveFolderMarks(): void {
+    for (const el of this.activeFolderMarks) {
+      el.classList.remove(README_ACTIVE_FOLDER_CLASS);
+    }
+    this.activeFolderMarks.clear();
+  }
+
+  /** 隐藏 README 时，打开 README 高亮其所属文件夹，而不是已隐藏的 README 行。 */
+  private syncActiveReadmeFolder(reveal = false): void {
+    this.clearActiveFolderMarks();
+    if (!this.settings.enabled || !this.settings.hideReadme) return;
+    const container = this.explorerContainerEl;
+    if (!container) return;
+    const active = this.app.workspace.getActiveFile();
+    if (!active || active.name !== "README.md") return;
+    const parent = active.parent;
+    if (!parent || parent.path === "/" || parent.path === "") return;
+    const row = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-path]"),
+    ).find((el) => el.getAttribute("data-path") === parent.path);
+    if (!row) return;
+    const self = row.classList.contains("tree-item-self")
+      ? row
+      : row.querySelector<HTMLElement>(".tree-item-self");
+    if (!self) return;
+    self.classList.add(README_ACTIVE_FOLDER_CLASS);
+    this.activeFolderMarks.add(self);
+    if (reveal) row.scrollIntoView({ block: "nearest" });
+  }
+
   /** README 行设为原生不可拖动，并用 title 提示原因（不再弹 Notice 打断操作）。 */
   private decorateReadmes(root: ParentNode): void {
     for (const node of Array.from(root.querySelectorAll<HTMLElement>("[data-path]"))) {
-      if ((node.getAttribute("data-path") ?? "").split("/").pop() !== "README.md") {
-        continue;
-      }
+      const path = node.getAttribute("data-path") ?? "";
+      if (!isFolderReadmePath(path)) continue;
       node.draggable = false;
       if (!node.getAttribute("title")) {
         node.setAttribute("title", "README.md 是文件夹的绑定笔记，不能拖动");
