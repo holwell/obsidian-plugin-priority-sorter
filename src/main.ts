@@ -563,7 +563,7 @@ export default class PrioritySorterPlugin extends Plugin {
     if (!this.draggingPath || !this.dragParentPath) return;
     const target =
       event.target instanceof HTMLElement
-        ? event.target.closest<HTMLElement>(".tree-item[data-path]")
+        ? event.target.closest<HTMLElement>("[data-path]")
         : null;
     const path = target?.getAttribute("data-path");
     if (!target || !path || path === this.draggingPath) {

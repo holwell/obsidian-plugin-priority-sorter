@@ -1,9 +1,9 @@
 /* 拖动落点提示复用 Obsidian 原生 is-being-dragged class；这里只定义同级插入位置指示线。 */
-.tree-item[data-priority-sorter-drop] {
+[data-priority-sorter-drop] {
   position: relative;
 }
-.tree-item[data-priority-sorter-drop="before"] > .tree-item-self::before,
-.tree-item[data-priority-sorter-drop="after"] > .tree-item-self::after {
+[data-priority-sorter-drop="before"]::before,
+[data-priority-sorter-drop="after"]::after {
   content: "";
   position: absolute;
   left: 0;
@@ -13,9 +13,9 @@
   border-radius: 2px;
   background: var(--interactive-accent);
 }
-.tree-item[data-priority-sorter-drop="before"] > .tree-item-self::before {
+[data-priority-sorter-drop="before"]::before {
   top: -1px;
 }
-.tree-item[data-priority-sorter-drop="after"] > .tree-item-self::after {
+[data-priority-sorter-drop="after"]::after {
   bottom: -1px;
 }
