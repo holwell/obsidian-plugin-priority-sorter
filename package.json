@@ -1,0 +1,31 @@
+{
+  "name": "obsidian-plugin-priority-sorter",
+  "version": "0.1.0",
+  "description": "Sort Obsidian file explorer by frontmatter priority or ctime, with README-backed folder ordering.",
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "build": "node build.mjs production",
+    "build:dev": "node build.mjs",
+    "build-to-workdir": "node build.mjs production --target",
+    "check": "tsc -noEmit -skipLibCheck",
+    "test": "node test/run.ts"
+  },
+  "keywords": [
+    "obsidian",
+    "sort",
+    "priority",
+    "frontmatter"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "monkey-around": "^3.0.0",
+    "obsidian-frontmatter-order": "github:holwell/obsidian-frontmatter-order#v0.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "esbuild": "^0.25.0",
+    "obsidian": "^1.8.7",
+    "typescript": "^5.9.2"
+  }
+}

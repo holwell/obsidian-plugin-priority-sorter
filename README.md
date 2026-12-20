@@ -1,0 +1,56 @@
+# Priority Sorter
+
+Obsidian 文件资源管理器排序插件：按 frontmatter `priority` 或 `ctime` 排序；文件夹通过自身的 `README.md` 参与排序。完整设计见 ObsidianVault 的 `Meta/文件排序设计.md`。
+
+## 功能（v0.1）
+
+- 在文件资源管理器的排序菜单中增加 **按 priority 排序** 与 **按 ctime 排序** 两项；原生排序方式照常保留。
+- `priority` 采用序号语义：`1` 是第 1 位。缺 `priority` 的文件、没有 README 的文件夹排在顶端。
+- 新建文件夹时自动在文件夹内创建 `README.md`（`type: note`），作为该文件夹的排序载体。
+- 普通文件在 `type` 变成 `note` 时自动置顶分配 `priority`，同级已有项序号后移；短时新建合并为一次重排。
+- 不排序 FSRS 卡片，不给卡片写 `priority`；不改文件名、不移动文件。
+- 不提供拖拽排序（v0.2 预留）与紧凑目录树 CSS（用 vault CSS snippet）。
+
+## 字段与顺序
+
+```yaml
+---
+type: note
+priority: 1
+aliases: []
+tags: []
+ctime: 2026-12-20T18:00:00
+mtime: 2026-12-20T18:00:00
+committed: false
+id: <uuid>
+---
+```
+
+`priority` 是跨类型字段，归本插件所有；写入时调用共享包 `obsidian-frontmatter-order` 的 `reorder`，字段顺序为 `aliases → tags → type → addReverseCard → priority → ctime → mtime → committed → id → data → 其他`。
+
+## 开发
+
+```bash
+pnpm install
+pnpm check
+pnpm test
+pnpm build
+pnpm build-to-workdir
+```
+
+- 部署目录优先级：环境变量 `PRIORITY_SORTER_PLUGIN_DIR` > `workdir.json` 的 `pluginDir` > 默认 `/mnt/e/ObsidianVault/.obsidian/plugins/priority-sorter`。
+- 依赖 `monkey-around` 用于 patch `FileExplorerView.getSortedFolderItems` 与排序菜单；`obsidian-frontmatter-order` 用于字段顺序。
+
+## 实现要点
+
+- `FileExplorerView.getSortedFolderItems`：先取原生结果，再按当前自定义排序规则重排；未启用自定义排序时原样返回。
+- `FileExplorerView.setSortOrder`：用户切回原生排序时清空自定义排序偏好。
+- `Menu.prototype.showAtMouseEvent / showAtPosition`：在排序菜单注入两个自定义项，按 `section` 去重并提到最前。
+- 比较器：文件读自身 frontmatter/stat；文件夹读 `README.md`。缺值排顶端，同值按名称。
+- 写入：同路径串行 `processFrontMatter`；只写 `type: note` 的文件和 README。
+
+## 已知取舍
+
+- 序号语义意味着置顶新建会改写同级后续项的 `priority`，也会更新它们的 `mtime`；因此不提供 `按 mtime 排序`。
+- 依赖 Obsidian 内部文件树结构，升级 Obsidian 可能需要适配；参考实现 Bartender / Flexplorer 也标注为实验性。
+- 跨文件夹拖拽保持 Obsidian 原生移动语义；v0.1 不支持同级拖拽重排。

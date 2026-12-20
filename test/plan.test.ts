@@ -1,0 +1,68 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  planTopInsert,
+  renumber,
+  sortedByPriority,
+} from "../src/priority/plan.ts";
+
+describe("sortedByPriority", () => {
+  it("缺值排顶端，其余按序号，同值按名称", () => {
+    const out = sortedByPriority([
+      { name: "c", priority: 2 },
+      { name: "a", priority: null },
+      { name: "b", priority: 1 },
+    ]);
+    assert.deepEqual(
+      out.map((x) => x.name),
+      ["a", "b", "c"],
+    );
+  });
+});
+
+describe("renumber", () => {
+  it("连续编号 1..N", () => {
+    const plan = renumber([
+      { name: "c", priority: 9 },
+      { name: "a", priority: 2 },
+      { name: "b", priority: 5 },
+    ]);
+    assert.deepEqual([...plan.entries()], [
+      ["a", 1],
+      ["b", 2],
+      ["c", 3],
+    ]);
+  });
+});
+
+describe("planTopInsert", () => {
+  it("新条目取 1，已有整体后移一位", () => {
+    const plan = planTopInsert(
+      [
+        { name: "a", priority: 1 },
+        { name: "b", priority: 2 },
+      ],
+      "new",
+    );
+    assert.deepEqual([...plan.entries()], [
+      ["new", 1],
+      ["a", 2],
+      ["b", 3],
+    ]);
+  });
+
+  it("已有缺 priority 时也按当前顺序后移", () => {
+    const plan = planTopInsert(
+      [
+        { name: "x", priority: null },
+        { name: "a", priority: 1 },
+      ],
+      "new",
+    );
+    assert.deepEqual([...plan.entries()], [
+      ["new", 1],
+      ["x", 2],
+      ["a", 3],
+    ]);
+  });
+});

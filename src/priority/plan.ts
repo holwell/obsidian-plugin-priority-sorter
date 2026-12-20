@@ -1,0 +1,44 @@
+/** priority 序号分配（纯函数，不引用 Obsidian）。 */
+
+import { compareSortValues } from "../sort/compare.ts";
+
+export interface PriorityItem {
+  name: string;
+  priority: number | null;
+}
+
+/** 按 priority 升序排列；缺值排顶端，同值按名称。 */
+export function sortedByPriority<T extends PriorityItem>(items: T[]): T[] {
+  return [...items].sort((a, b) =>
+    compareSortValues(
+      { name: a.name, priority: a.priority, ctime: null },
+      { name: b.name, priority: b.priority, ctime: null },
+      "priority",
+    ),
+  );
+}
+
+/** 把已有条目按当前顺序连续编号为 1..N。 */
+export function renumber<T extends PriorityItem>(items: T[]): Map<string, number> {
+  const plan = new Map<string, number>();
+  sortedByPriority(items).forEach((item, index) => {
+    plan.set(item.name, index + 1);
+  });
+  return plan;
+}
+
+/**
+ * 新条目置顶：新条目取 1，已有条目按原顺序后移一位。
+ * 返回 name → 目标 priority 的完整计划。
+ */
+export function planTopInsert<T extends PriorityItem>(
+  items: T[],
+  newName: string,
+): Map<string, number> {
+  const plan = new Map<string, number>();
+  plan.set(newName, 1);
+  sortedByPriority(items).forEach((item, index) => {
+    plan.set(item.name, index + 2);
+  });
+  return plan;
+}

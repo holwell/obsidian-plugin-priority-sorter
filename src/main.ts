@@ -1,0 +1,421 @@
+/**
+ * Priority Sorter 插件入口。
+ *
+ * v0.1：在文件资源管理器排序菜单增加「按 priority / ctime 排序」，
+ * 并给 type: note 的文件与文件夹 README 分配/重排 priority。
+ * 不排序 FSRS 卡片，不提供拖拽排序（v0.2 预留）。
+ */
+import { around } from "monkey-around";
+import {
+  Menu,
+  normalizePath,
+  Plugin,
+  TAbstractFile,
+  TFile,
+  TFolder,
+} from "obsidian";
+import { reorder } from "obsidian-frontmatter-order";
+import { compareSortValues, type SortMode, type SortValue } from "./sort/compare.ts";
+import { planTopInsert, renumber, type PriorityItem } from "./priority/plan.ts";
+import {
+  DEFAULT_SETTINGS,
+  normalizeSettings,
+  type PluginSettings,
+} from "./settings.ts";
+import { PrioritySorterSettingTab } from "./ui/settings-tab.ts";
+
+interface FileTreeItem {
+  file: TAbstractFile;
+}
+
+interface FileExplorerViewLike {
+  getSortedFolderItems(folder: TFolder): FileTreeItem[];
+  setSortOrder(order: string): void;
+  sort(): void;
+}
+
+interface NumberedChild extends PriorityItem {
+  target: TFile;
+}
+
+const CUSTOM_SORT_SECTION = "priority-sorter-sort";
+const SORT_IDS: Record<SortMode, string> = {
+  priority: "priority-sorter-priority",
+  ctime: "priority-sorter-ctime",
+};
+
+function isManagedPath(path: string): boolean {
+  const normalized = path.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!normalized.toLowerCase().endsWith(".md")) return false;
+  return normalized
+    .split("/")
+    .every((segment) => segment === "" || !segment.startsWith("."));
+}
+
+function readType(fm: Record<string, unknown> | undefined): string {
+  const raw = fm?.type;
+  return typeof raw === "string" ? raw.trim().toLowerCase() : "";
+}
+
+function readPriority(fm: Record<string, unknown> | undefined): number | null {
+  const raw = fm?.priority;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const n = Number(raw);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+export default class PrioritySorterPlugin extends Plugin {
+  settings: PluginSettings = { ...DEFAULT_SETTINGS };
+
+  private explorerUninstallers = new Map<object, ReturnType<typeof around>>();
+  private menuUninstaller: ReturnType<typeof around> | null = null;
+  private explorerPatched = false;
+  private readonly timers = new Map<string, number>();
+  private writeQueue: Promise<void> = Promise.resolve();
+
+  async onload(): Promise<void> {
+    await this.loadPluginSettings();
+    this.registerEvents();
+    this.repatch();
+    this.addSettingTab(new PrioritySorterSettingTab(this.app, this));
+  }
+
+  onunload(): void {
+    this.unpatch();
+    for (const id of this.timers.values()) window.clearTimeout(id);
+    this.timers.clear();
+  }
+
+  // ---------------------------------------------------------------- 设置
+
+  async loadPluginSettings(): Promise<void> {
+    const raw = await this.loadData();
+    this.settings = normalizeSettings(raw);
+  }
+
+  async savePluginSettings(): Promise<void> {
+    await this.saveData(this.settings);
+  }
+
+  // ---------------------------------------------------------------- 文件树 patch
+
+  repatch(): void {
+    this.unpatch();
+    if (!this.settings.enabled) return;
+    this.patchExplorer();
+    this.patchSortMenu();
+  }
+
+  getExplorerView(): FileExplorerViewLike | null {
+    const leaf = this.app.workspace.getLeavesOfType("file-explorer")[0];
+    return (leaf?.view as unknown as FileExplorerViewLike) ?? null;
+  }
+
+  private patchExplorer(): void {
+    if (this.explorerPatched) return;
+    this.explorerPatched = true;
+    const plugin = this;
+
+    const applyPatch = (view: FileExplorerViewLike | null): void => {
+      if (!view) return;
+      const proto = Object.getPrototypeOf(view) as FileExplorerViewLike;
+      if (this.explorerUninstallers.has(proto)) return;
+      const uninstaller = around(proto, {
+        getSortedFolderItems(original) {
+          return function (this: FileExplorerViewLike, folder: TFolder) {
+            const items = original.call(this, folder);
+            const mode = plugin.activeSortMode();
+            if (mode === "") return items;
+            return plugin.sortItems(items, mode);
+          };
+        },
+        setSortOrder(original) {
+          return async function (this: FileExplorerViewLike, order: string) {
+            await original.call(this, order);
+            if (!Object.values(SORT_IDS).includes(order)) {
+              await plugin.setActiveSort("");
+            }
+          };
+        },
+      });
+      this.explorerUninstallers.set(proto, uninstaller);
+    };
+
+    applyPatch(this.getExplorerView());
+    let timer: number | null = null;
+    this.registerEvent(
+      this.app.workspace.on("layout-change", () => {
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(() => applyPatch(this.getExplorerView()), 100);
+      }),
+    );
+  }
+
+  private patchSortMenu(): void {
+    if (this.menuUninstaller) return;
+    const plugin = this;
+    this.menuUninstaller = around(Menu.prototype, {
+      showAtMouseEvent(original) {
+        return function (this: Menu, ...args: unknown[]) {
+          plugin.addSortItems(this, (args[0] as MouseEvent | undefined)?.target);
+          const result = (original as any).apply(this, args);
+          plugin.addSortItems(this, (args[0] as MouseEvent | undefined)?.target);
+          return result;
+        };
+      },
+      showAtPosition(original) {
+        return function (this: Menu, ...args: unknown[]) {
+          plugin.addSortItems(this, (args[1] as HTMLElement | undefined) ?? undefined);
+          const result = (original as any).apply(this, args);
+          plugin.addSortItems(this, (args[1] as HTMLElement | undefined) ?? undefined);
+          return result;
+        };
+      },
+    });
+  }
+
+  private unpatch(): void {
+    for (const uninstaller of this.explorerUninstallers.values()) uninstaller();
+    this.explorerUninstallers.clear();
+    this.explorerPatched = false;
+    this.menuUninstaller?.();
+    this.menuUninstaller = null;
+  }
+
+  private activeSortMode(): SortMode | "" {
+    return this.settings.enabled ? this.settings.activeSort : "";
+  }
+
+  private async setActiveSort(mode: SortMode | ""): Promise<void> {
+    if (this.settings.activeSort === mode) return;
+    this.settings.activeSort = mode;
+    await this.savePluginSettings();
+  }
+
+  private addSortItems(menu: Menu, trigger?: EventTarget | null): void {
+    if (!(trigger instanceof HTMLElement)) return;
+    const sortButton = trigger.closest(".clickable-icon");
+    if (!sortButton) return;
+
+    const items = (menu as unknown as { items: unknown[] }).items as {
+      section?: string;
+      checked?: boolean;
+      setChecked(value: boolean): unknown;
+    }[];
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (items[i].section === CUSTOM_SORT_SECTION) items.splice(i, 1);
+    }
+    const active = this.activeSortMode();
+    if (active !== "") {
+      const current = items.find((item) => item.checked);
+      current?.setChecked(false);
+    }
+
+    const modes: { mode: SortMode; title: string }[] = [
+      { mode: "priority", title: "按 priority 排序" },
+      { mode: "ctime", title: "按 ctime 排序" },
+    ];
+    for (const { mode, title } of modes) {
+      menu.addItem((item) => {
+        item
+          .setTitle(title)
+          .setIcon("arrow-up-down")
+          .setChecked(active === mode)
+          .setSection(CUSTOM_SORT_SECTION)
+          .onClick(async () => {
+            await this.setActiveSort(mode);
+            this.getExplorerView()?.sort();
+          });
+      });
+    }
+
+    const first = items.findIndex((item) => item.section === CUSTOM_SORT_SECTION);
+    if (first > 0) {
+      const [item] = items.splice(first, 1);
+      items.unshift(item);
+    }
+  }
+
+  // ---------------------------------------------------------------- 排序比较
+
+  private sortItems(items: FileTreeItem[], mode: SortMode): FileTreeItem[] {
+    const values = items.map((item) => ({
+      item,
+      value: this.sortValueOf(item.file),
+    }));
+    values.sort((a, b) => compareSortValues(a.value, b.value, mode));
+    return values.map((v) => v.item);
+  }
+
+  private sortValueOf(file: TAbstractFile): SortValue {
+    if (file instanceof TFile) {
+      const fm = this.frontmatterOf(file);
+      return {
+        name: file.name,
+        priority: readPriority(fm),
+        ctime: file.stat.ctime,
+      };
+    }
+    if (file instanceof TFolder) {
+      const readme = this.readmeOf(file);
+      if (!readme) {
+        return { name: file.name, priority: null, ctime: null };
+      }
+      const fm = this.frontmatterOf(readme);
+      return {
+        name: file.name,
+        priority: readPriority(fm),
+        ctime: readme.stat.ctime,
+      };
+    }
+    return { name: file.name, priority: null, ctime: null };
+  }
+
+  private readmeOf(folder: TFolder): TFile | null {
+    const child = folder.children.find(
+      (f) => f instanceof TFile && f.name === "README.md",
+    );
+    return child instanceof TFile ? child : null;
+  }
+
+  private frontmatterOf(file: TFile): Record<string, unknown> | undefined {
+    return this.app.metadataCache.getFileCache(file)?.frontmatter as
+      | Record<string, unknown>
+      | undefined;
+  }
+
+  // ---------------------------------------------------------------- priority 写入
+
+  private registerEvents(): void {
+    this.registerEvent(
+      this.app.vault.on("create", (file) => {
+        if (file instanceof TFolder) {
+          this.schedule(`readme:${file.path}`, () => void this.createReadme(file), 300);
+        } else if (file instanceof TFile) {
+          this.schedule(`assign:${file.path}`, () => void this.assignPriority(file), 600);
+        }
+      }),
+    );
+    this.registerEvent(
+      this.app.metadataCache.on("changed", (file) => {
+        if (!(file instanceof TFile)) return;
+        const fm = this.frontmatterOf(file);
+        if (readType(fm) !== "note" || readPriority(fm) !== null) return;
+        this.schedule(`assign:${file.path}`, () => void this.assignPriority(file), 600);
+      }),
+    );
+  }
+
+  private schedule(key: string, fn: () => void, delay: number): void {
+    const existing = this.timers.get(key);
+    if (existing !== undefined) window.clearTimeout(existing);
+    const id = window.setTimeout(() => {
+      this.timers.delete(key);
+      fn();
+    }, delay);
+    this.timers.set(key, id);
+  }
+
+  private enqueueWrite(fn: () => Promise<void>): Promise<void> {
+    const next = this.writeQueue.then(fn, fn);
+    this.writeQueue = next;
+    return next;
+  }
+
+  private collectNumberedChildren(parent: TFolder): NumberedChild[] {
+    const out: NumberedChild[] = [];
+    for (const child of parent.children) {
+      if (child instanceof TFolder) {
+        const readme = this.readmeOf(child);
+        if (!readme) continue;
+        const fm = this.frontmatterOf(readme);
+        if (readType(fm) !== "note") continue;
+        out.push({ name: child.name, target: readme, priority: readPriority(fm) });
+      } else if (child instanceof TFile) {
+        const fm = this.frontmatterOf(child);
+        if (readType(fm) !== "note") continue;
+        out.push({ name: child.name, target: child, priority: readPriority(fm) });
+      }
+    }
+    return out;
+  }
+
+  private async assignPriority(file: TFile): Promise<void> {
+    if (!this.settings.autoAssignPriority) return;
+    if (!isManagedPath(file.path)) return;
+    const fm = this.frontmatterOf(file);
+    if (readType(fm) !== "note" || readPriority(fm) !== null) return;
+    const parent = file.parent;
+    if (!parent) return;
+
+    const existing = this.collectNumberedChildren(parent).filter(
+      (item) => item.name !== file.name,
+    );
+    const plan = planTopInsert(existing, file.name);
+    await this.applyPlan(plan, existing, file);
+  }
+
+  private async renumberParent(parent: TFolder | null): Promise<void> {
+    if (!parent) return;
+    const items = this.collectNumberedChildren(parent);
+    const plan = renumber(items);
+    await this.applyPlan(plan, items, null);
+  }
+
+  private async applyPlan(
+    plan: Map<string, number>,
+    items: NumberedChild[],
+    addedFile: TFile | null,
+  ): Promise<void> {
+    for (const [name, value] of plan) {
+      const target =
+        name === addedFile?.name
+          ? addedFile
+          : items.find((item) => item.name === name)?.target;
+      if (!target) continue;
+      if (readPriority(this.frontmatterOf(target)) === value) continue;
+      await this.enqueueWrite(() => this.setPriority(target, value));
+    }
+  }
+
+  private async setPriority(file: TFile, value: number): Promise<void> {
+    try {
+      await this.app.fileManager.processFrontMatter(file, (raw: unknown) => {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+        const fm = raw as Record<string, unknown>;
+        fm.priority = value;
+        const ordered = reorder(fm);
+        for (const key of Object.keys(fm)) delete fm[key];
+        Object.assign(fm, ordered);
+      });
+    } catch (error) {
+      console.warn(
+        `[priority-sorter] 写入 priority 失败 ${file.path}：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  private async createReadme(folder: TFolder): Promise<void> {
+    if (!this.settings.createReadmeOnFolderCreate) return;
+    if (!isManagedPath(folder.path)) return;
+    if (this.readmeOf(folder)) return;
+    const base = folder.path === "/" ? "" : folder.path.replace(/\/+$/, "");
+    const path = normalizePath(`${base}/README.md`);
+    if (this.app.vault.getAbstractFileByPath(path)) return;
+    try {
+      await this.app.vault.create(path, "---\ntype: note\npriority: 1\n---\n");
+      await this.renumberParent(folder.parent);
+    } catch (error) {
+      console.warn(
+        `[priority-sorter] 创建 README 失败 ${path}：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+}

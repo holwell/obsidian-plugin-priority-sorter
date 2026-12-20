@@ -1,0 +1,9 @@
+{
+  "id": "priority-sorter",
+  "name": "Priority Sorter",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "按 frontmatter priority / ctime 排序文件资源管理器；文件夹排序由 README 承载。",
+  "author": "lhw",
+  "isDesktopOnly": false
+}

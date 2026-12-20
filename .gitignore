@@ -1,0 +1,10 @@
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+main.js
+main.js.map
+.history/
+workdir.json
+.DS_Store
+Thumbs.db
+*.log
