@@ -8,6 +8,7 @@
 import { around } from "monkey-around";
 import {
   Menu,
+  Notice,
   normalizePath,
   Plugin,
   TAbstractFile,
@@ -524,6 +525,13 @@ export default class PrioritySorterPlugin extends Plugin {
             : null;
         const path = target?.getAttribute("data-path");
         if (!path) return;
+        // README.md 是文件夹的绑定笔记，不能被拖动。
+        if (path.split("/").pop() === "README.md") {
+          event.preventDefault();
+          event.stopPropagation();
+          new Notice("README.md 是文件夹的绑定笔记，不能拖动。");
+          return;
+        }
         this.draggingPath = path;
         this.dragParentPath = parentPathOf(path);
         this.startTracking(path);
