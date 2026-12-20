@@ -499,7 +499,7 @@ export default class PrioritySorterPlugin extends Plugin {
     }, 600);
     // clearPriority 会触发 metadataCache.changed，那里会按新层级重新分配。
     // 从拖动开始就持续标记同一项，直到落位后再延迟消失。
-    this.trackPath(displayPath, 2500);
+    this.trackPath(displayPath, 1500);
   }
 
   /** 拖动一开始就在文件树里标记该项，跨重绘持续保持。 */
@@ -523,7 +523,7 @@ export default class PrioritySorterPlugin extends Plugin {
     for (const type of ["dragend", "drop"] as const) {
       container.addEventListener(
         type,
-        () => this.scheduleUntrack(2500),
+        () => this.scheduleUntrack(1500),
         true,
       );
     }

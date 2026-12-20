@@ -1,8 +1,24 @@
-/* 拖动开始到落位后持续标记同一项，位置变化不打断视觉连续性。 */
+/* 拖动开始到落位后持续标记同一项；沿用之前的闪烁样式，1.5s 后消失。 */
+@keyframes priority-sorter-moved-flash {
+  0% {
+    background-color: var(--background-modifier-hover);
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: -2px;
+  }
+  70% {
+    background-color: var(--background-modifier-hover);
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: -2px;
+  }
+  100% {
+    background-color: transparent;
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+  }
+}
+
 .priority-sorter-tracked > .tree-item-self,
 .priority-sorter-tracked.tree-item-self {
-  background-color: var(--background-modifier-hover);
-  outline: 2px solid var(--interactive-accent);
-  outline-offset: -2px;
+  animation: priority-sorter-moved-flash 1.5s ease-out;
   border-radius: var(--radius-s);
 }
