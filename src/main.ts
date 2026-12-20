@@ -79,20 +79,6 @@ export default class PrioritySorterPlugin extends Plugin {
   private explorerPatched = false;
   private readonly timers = new Map<string, number>();
   private writeQueue: Promise<void> = Promise.resolve();
-  /** 拖动开始到落位后持续标记的项（跨 DOM 重绘）。 */
-  private trackedPath: string | null = null;
-  private trackedTimer: number | null = null;
-  private trackedInterval: number | null = null;
-  private explorerListenersAttached = false;
-  private baselineNodeClasses: string[] = [];
-  private baselineSelfClasses: string[] = [];
-  private trackedNodeClasses: string[] = [];
-  private trackedSelfClasses: string[] = [];
-  private trackedNodeStyle: Record<string, string> = {};
-  private trackedSelfStyle: Record<string, string> = {};
-  private originalNodeStyle = new Map<string, string>();
-  private originalSelfStyle = new Map<string, string>();
-  private readonly styledElements = new Set<HTMLElement>();
 
   async onload(): Promise<void> {
     await this.loadPluginSettings();
@@ -104,7 +90,6 @@ export default class PrioritySorterPlugin extends Plugin {
 
   onunload(): void {
     this.unpatch();
-    this.untrack();
     for (const id of this.timers.values()) window.clearTimeout(id);
     this.timers.clear();
   }
@@ -162,7 +147,6 @@ export default class PrioritySorterPlugin extends Plugin {
         },
       });
       this.explorerUninstallers.set(proto, uninstaller);
-      this.attachExplorerListeners(view);
     };
 
     applyPatch(this.getExplorerView());
@@ -249,7 +233,6 @@ export default class PrioritySorterPlugin extends Plugin {
           .onClick(async () => {
             await this.setActiveSort(mode);
             this.getExplorerView()?.sort();
-            this.applyTracked();
           });
       });
     }
@@ -334,7 +317,6 @@ export default class PrioritySorterPlugin extends Plugin {
           this.schedule("sort:tree", () => {
             try {
               this.getExplorerView()?.sort();
-              this.applyTracked();
             } catch (error) {
               console.warn(
                 `[priority-sorter] 文件树重排失败：${
@@ -367,11 +349,7 @@ export default class PrioritySorterPlugin extends Plugin {
               ? file
               : null;
         if (!target) return;
-        if (this.trackedPath === oldPath) {
-        this.trackedPath = file.path;
-        this.applyTracked();
-      }
-      this.schedule(`move:${target.path}`, () => {
+        this.schedule(`move:${target.path}`, () => {
           void this.relocate(target, oldPath);
         }, 600);
       }),
@@ -497,11 +475,6 @@ export default class PrioritySorterPlugin extends Plugin {
   /** 跨层级移动：清掉旧 priority，让新层级按新建规则重新分配。 */
   private async relocate(target: TFile, oldPath: string): Promise<void> {
     const oldParentPath = parentPathOf(oldPath);
-    // 文件夹的 README 移动后，视觉上高亮的是文件夹本身。
-    const displayPath =
-      target.name === "README.md"
-        ? target.parent?.path ?? target.path
-        : target.path;
     await this.enqueueWrite(() => this.clearPriority(target));
     this.schedule(`renumber:${oldParentPath}`, () => {
       const oldParent = this.app.vault.getAbstractFileByPath(oldParentPath);
@@ -509,203 +482,6 @@ export default class PrioritySorterPlugin extends Plugin {
     }, 600);
     // clearPriority 会触发 metadataCache.changed，那里会按新层级重新分配。
     // 从拖动开始就持续标记同一项，直到落位后再延迟消失。
-    this.trackPath(displayPath, 2000);
-  }
-
-  /** 拖动一开始就在文件树里标记该项，跨重绘持续保持。 */
-  private attachExplorerListeners(view: FileExplorerViewLike): void {
-    if (this.explorerListenersAttached) return;
-    const container = (view as unknown as { containerEl?: HTMLElement }).containerEl;
-    if (!container) return;
-    this.explorerListenersAttached = true;
-    container.addEventListener(
-      "dragstart",
-      (event) => {
-        const target =
-          event.target instanceof HTMLElement
-            ? event.target.closest<HTMLElement>("[data-path]")
-            : null;
-        const path = target?.getAttribute("data-path");
-        if (!path || !target) return;
-        // 开始新的拖动前先还原上一次标记，避免多个元素永久残留样式。
-        this.trackPath(path, null);
-        this.baselineNodeClasses = Array.from(target.classList);
-        const self = this.selfOf(target);
-        this.baselineSelfClasses = self ? Array.from(self.classList) : [];
-        // Obsidian 原生拖拽 class / 计算样式出现时机不固定：多次采样并合并。
-        for (const delay of [0, 50, 150]) {
-          this.schedule(`capture:${path}:${delay}`, () => {
-            this.captureDragClasses(path);
-            this.captureNativeStyle(path);
-          }, delay);
-        }
-      },
-      true,
-    );
-    container.addEventListener(
-      "drag",
-      () => {
-        if (this.trackedPath) this.captureNativeStyle(this.trackedPath);
-      },
-      true,
-    );
-    for (const type of ["dragend", "drop"] as const) {
-      container.addEventListener(
-        type,
-        () => {
-          // 落位瞬间立刻恢复标记，不等后续重排。
-          this.applyTracked();
-          this.scheduleUntrack(2000);
-        },
-        true,
-      );
-    }
-  }
-
-  private selfOf(node: HTMLElement): HTMLElement | null {
-    return node.classList.contains("tree-item-self")
-      ? node
-      : node.querySelector<HTMLElement>(".tree-item-self");
-  }
-
-  /** 取 Obsidian 自己在 dragstart 时加上的 class，原样延续，不引入自定义样式。 */
-  private findTreeNode(path: string): HTMLElement | null {
-    const view = this.getExplorerView() as unknown as {
-      containerEl?: HTMLElement;
-    } | null;
-    const root = view?.containerEl ?? document;
-    return (
-      Array.from(root.querySelectorAll<HTMLElement>("[data-path]")).find(
-        (candidate) => candidate.getAttribute("data-path") === path,
-      ) ?? null
-    );
-  }
-
-  private captureNativeStyle(path: string): void {
-    if (this.trackedPath !== path) return;
-    const node = this.findTreeNode(path);
-    if (!node) return;
-    const self = this.selfOf(node);
-    this.trackedNodeStyle = snapshotStyle(getComputedStyle(node));
-    this.trackedSelfStyle = self ? snapshotStyle(getComputedStyle(self)) : {};
-    this.applyTracked();
-  }
-
-  private captureDragClasses(path: string): void {
-    if (this.trackedPath !== path) return;
-    const node = this.findTreeNode(path);
-    if (!node) return;
-    const self = this.selfOf(node);
-    // 合并多次采样，避免 Obsidian 晚加 class 时漏掉。
-    for (const cls of addedClassNames(node.classList, this.baselineNodeClasses)) {
-      if (!this.trackedNodeClasses.includes(cls)) this.trackedNodeClasses.push(cls);
-    }
-    if (self) {
-      for (const cls of addedClassNames(self.classList, this.baselineSelfClasses)) {
-        if (!this.trackedSelfClasses.includes(cls)) this.trackedSelfClasses.push(cls);
-      }
-    }
-    this.applyTracked();
-  }
-
-  private trackPath(path: string, autoRemoveMs: number | null): void {
-    if (this.trackedTimer !== null) {
-      window.clearTimeout(this.trackedTimer);
-      this.trackedTimer = null;
-    }
-    this.clearTrackedClass();
-    this.trackedPath = path;
-    this.applyTracked(true);
-    if (this.trackedInterval !== null) window.clearInterval(this.trackedInterval);
-    this.trackedInterval = window.setInterval(() => this.applyTracked(), 100);
-    // 兜底看门狗：即使 drop/dragend 没被捕获，也一定在 5s 内还原。
-    this.schedule("track-watchdog", () => this.untrack(), 5000);
-    if (autoRemoveMs !== null) this.scheduleUntrack(autoRemoveMs);
-  }
-
-  private scheduleUntrack(delay: number): void {
-    const watchdog = this.timers.get("track-watchdog");
-    if (watchdog !== undefined) {
-      window.clearTimeout(watchdog);
-      this.timers.delete("track-watchdog");
-    }
-    if (this.trackedTimer !== null) window.clearTimeout(this.trackedTimer);
-    this.trackedTimer = window.setTimeout(() => this.untrack(), delay);
-  }
-
-  private untrack(): void {
-    const watchdog = this.timers.get("track-watchdog");
-    if (watchdog !== undefined) {
-      window.clearTimeout(watchdog);
-      this.timers.delete("track-watchdog");
-    }
-    if (this.trackedTimer !== null) {
-      window.clearTimeout(this.trackedTimer);
-      this.trackedTimer = null;
-    }
-    if (this.trackedInterval !== null) {
-      window.clearInterval(this.trackedInterval);
-      this.trackedInterval = null;
-    }
-    this.clearTrackedClass();
-    this.trackedPath = null;
-    this.trackedNodeClasses = [];
-    this.trackedSelfClasses = [];
-    this.trackedNodeStyle = {};
-    this.trackedSelfStyle = {};
-    // 先还原旧元素的原始内联样式，再清空原始值表。
-    for (const el of this.styledElements) {
-      restoreInlineStyle(el, this.originalNodeStyle);
-      restoreInlineStyle(el, this.originalSelfStyle);
-    }
-    this.styledElements.clear();
-    this.originalNodeStyle.clear();
-    this.originalSelfStyle.clear();
-  }
-
-  private clearTrackedClass(): void {
-    if (!this.trackedPath) return;
-    const view = this.getExplorerView() as unknown as {
-      containerEl?: HTMLElement;
-    } | null;
-    const root = view?.containerEl ?? document;
-    for (const node of Array.from(root.querySelectorAll<HTMLElement>("[data-path]"))) {
-      if (node.getAttribute("data-path") !== this.trackedPath) continue;
-      for (const cls of this.trackedNodeClasses) node.classList.remove(cls);
-      const self = this.selfOf(node);
-      if (self) {
-        for (const cls of this.trackedSelfClasses) self.classList.remove(cls);
-      }
-      restoreInlineStyle(node, this.originalNodeStyle);
-      if (self) restoreInlineStyle(self, this.originalSelfStyle);
-      this.styledElements.delete(node);
-      if (self) this.styledElements.delete(self);
-      return;
-    }
-  }
-
-  private applyTracked(scroll = false): void {
-    if (!this.trackedPath) return;
-    const view = this.getExplorerView() as unknown as {
-      containerEl?: HTMLElement;
-    } | null;
-    const root = view?.containerEl ?? document;
-    for (const node of Array.from(root.querySelectorAll<HTMLElement>("[data-path]"))) {
-      if (node.getAttribute("data-path") !== this.trackedPath) continue;
-      for (const cls of this.trackedNodeClasses) node.classList.add(cls);
-      const self = this.selfOf(node);
-      if (self) {
-        for (const cls of this.trackedSelfClasses) self.classList.add(cls);
-      }
-      applyInlineStyle(node, this.trackedNodeStyle, this.originalNodeStyle);
-      this.styledElements.add(node);
-      if (self) {
-        applyInlineStyle(self, this.trackedSelfStyle, this.originalSelfStyle);
-        this.styledElements.add(self);
-      }
-      if (scroll) node.scrollIntoView({ block: "nearest" });
-      return;
-    }
   }
 
   private async clearPriority(file: TFile): Promise<void> {
@@ -776,43 +552,3 @@ export default class PrioritySorterPlugin extends Plugin {
   }
 }
 
-function addedClassNames(current: DOMTokenList, baseline: string[]): string[] {
-  return Array.from(current).filter((cls) => !baseline.includes(cls));
-}
-
-const TRACKED_STYLE_PROPS = [
-  "opacity",
-  "background-color",
-  "color",
-  "box-shadow",
-  "outline",
-  "filter",
-] as const;
-
-function snapshotStyle(style: CSSStyleDeclaration): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const prop of TRACKED_STYLE_PROPS) {
-    const value = style.getPropertyValue(prop);
-    if (value !== "") out[prop] = value;
-  }
-  return out;
-}
-
-function applyInlineStyle(
-  el: HTMLElement,
-  values: Record<string, string>,
-  original: Map<string, string>,
-): void {
-  for (const [prop, value] of Object.entries(values)) {
-    if (!original.has(prop)) original.set(prop, el.style.getPropertyValue(prop));
-    el.style.setProperty(prop, value);
-  }
-}
-
-function restoreInlineStyle(el: HTMLElement, original: Map<string, string>): void {
-  for (const [prop, value] of original) {
-    if (value === "") el.style.removeProperty(prop);
-    else el.style.setProperty(prop, value);
-  }
-  original.clear();
-}
