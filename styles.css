@@ -1,10 +1,1 @@
-/* 拖动落点提示：只用插件自有 class，不触碰 Obsidian 原生状态。
-   视觉对齐 Obsidian 原生拖拽：整块深色背景，无描边、无闪烁。 */
-.priority-sorter-moved > .tree-item-self,
-.priority-sorter-moved.tree-item-self {
-  background-color: var(--background-modifier-active);
-  color: var(--text-normal);
-  outline: none;
-  box-shadow: none;
-  border-radius: var(--radius-s);
-}
+/* 拖动落点提示直接复用 Obsidian 原生 is-being-dragged class，本插件不注入样式。 */

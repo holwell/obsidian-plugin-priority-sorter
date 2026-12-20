@@ -565,7 +565,7 @@ export default class PrioritySorterPlugin extends Plugin {
   }
 
   private clearMarks(): void {
-    for (const el of this.markedElements) el.classList.remove("priority-sorter-moved");
+    for (const el of this.markedElements) el.classList.remove("is-being-dragged");
     this.markedElements.clear();
   }
 
@@ -577,13 +577,12 @@ export default class PrioritySorterPlugin extends Plugin {
     const root = view?.containerEl ?? document;
     for (const node of Array.from(root.querySelectorAll<HTMLElement>("[data-path]"))) {
       if (node.getAttribute("data-path") !== this.trackedPath) continue;
-      node.classList.add("priority-sorter-moved");
-      this.markedElements.add(node);
       const self = node.classList.contains("tree-item-self")
         ? node
         : node.querySelector<HTMLElement>(".tree-item-self");
       if (self) {
-        self.classList.add("priority-sorter-moved");
+        // 直接复用 Obsidian 拖拽时加在 tree-item-self 上的原生 class。
+        self.classList.add("is-being-dragged");
         this.markedElements.add(self);
       }
       if (scroll) node.scrollIntoView({ block: "nearest" });
