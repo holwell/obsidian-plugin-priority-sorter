@@ -83,6 +83,10 @@ export default class PrioritySorterPlugin extends Plugin {
   private trackedPath: string | null = null;
   private trackedTimer: number | null = null;
   private explorerListenersAttached = false;
+  private baselineNodeClasses: string[] = [];
+  private baselineSelfClasses: string[] = [];
+  private trackedNodeClasses: string[] = [];
+  private trackedSelfClasses: string[] = [];
 
   async onload(): Promise<void> {
     await this.loadPluginSettings();
@@ -499,7 +503,7 @@ export default class PrioritySorterPlugin extends Plugin {
     }, 600);
     // clearPriority 会触发 metadataCache.changed，那里会按新层级重新分配。
     // 从拖动开始就持续标记同一项，直到落位后再延迟消失。
-    this.trackPath(displayPath, 1500);
+    this.trackPath(displayPath, 2000);
   }
 
   /** 拖动一开始就在文件树里标记该项，跨重绘持续保持。 */
@@ -516,17 +520,43 @@ export default class PrioritySorterPlugin extends Plugin {
             ? event.target.closest<HTMLElement>("[data-path]")
             : null;
         const path = target?.getAttribute("data-path");
-        if (path) this.trackPath(path, null);
+        if (!path || !target) return;
+        this.trackedPath = path;
+        this.baselineNodeClasses = Array.from(target.classList);
+        const self = this.selfOf(target);
+        this.baselineSelfClasses = self ? Array.from(self.classList) : [];
+        // Obsidian 在 dragstart 之后才加原生拖拽 class，稍后取差集。
+        window.setTimeout(() => this.captureDragClasses(target, path), 50);
       },
       true,
     );
     for (const type of ["dragend", "drop"] as const) {
       container.addEventListener(
         type,
-        () => this.scheduleUntrack(1500),
+        () => this.scheduleUntrack(2000),
         true,
       );
     }
+  }
+
+  private selfOf(node: HTMLElement): HTMLElement | null {
+    return node.classList.contains("tree-item-self")
+      ? node
+      : node.querySelector<HTMLElement>(".tree-item-self");
+  }
+
+  /** 取 Obsidian 自己在 dragstart 时加上的 class，原样延续，不引入自定义样式。 */
+  private captureDragClasses(node: HTMLElement, path: string): void {
+    if (this.trackedPath !== path) return;
+    const self = this.selfOf(node);
+    this.trackedNodeClasses = addedClassNames(
+      node.classList,
+      this.baselineNodeClasses,
+    );
+    this.trackedSelfClasses = self
+      ? addedClassNames(self.classList, this.baselineSelfClasses)
+      : [];
+    this.applyTracked();
   }
 
   private trackPath(path: string, autoRemoveMs: number | null): void {
@@ -550,19 +580,26 @@ export default class PrioritySorterPlugin extends Plugin {
       window.clearTimeout(this.trackedTimer);
       this.trackedTimer = null;
     }
-    this.trackedPath = null;
     this.clearTrackedClass();
+    this.trackedPath = null;
+    this.trackedNodeClasses = [];
+    this.trackedSelfClasses = [];
   }
 
   private clearTrackedClass(): void {
+    if (!this.trackedPath) return;
     const view = this.getExplorerView() as unknown as {
       containerEl?: HTMLElement;
     } | null;
     const root = view?.containerEl ?? document;
-    for (const node of Array.from(
-      root.querySelectorAll<HTMLElement>(".priority-sorter-tracked"),
-    )) {
-      node.classList.remove("priority-sorter-tracked");
+    for (const node of Array.from(root.querySelectorAll<HTMLElement>("[data-path]"))) {
+      if (node.getAttribute("data-path") !== this.trackedPath) continue;
+      for (const cls of this.trackedNodeClasses) node.classList.remove(cls);
+      const self = this.selfOf(node);
+      if (self) {
+        for (const cls of this.trackedSelfClasses) self.classList.remove(cls);
+      }
+      return;
     }
   }
 
@@ -574,7 +611,11 @@ export default class PrioritySorterPlugin extends Plugin {
     const root = view?.containerEl ?? document;
     for (const node of Array.from(root.querySelectorAll<HTMLElement>("[data-path]"))) {
       if (node.getAttribute("data-path") !== this.trackedPath) continue;
-      node.classList.add("priority-sorter-tracked");
+      for (const cls of this.trackedNodeClasses) node.classList.add(cls);
+      const self = this.selfOf(node);
+      if (self) {
+        for (const cls of this.trackedSelfClasses) self.classList.add(cls);
+      }
       if (scroll) node.scrollIntoView({ block: "nearest" });
       return;
     }
@@ -646,4 +687,8 @@ export default class PrioritySorterPlugin extends Plugin {
       );
     }
   }
+}
+
+function addedClassNames(current: DOMTokenList, baseline: string[]): string[] {
+  return Array.from(current).filter((cls) => !baseline.includes(cls));
 }
