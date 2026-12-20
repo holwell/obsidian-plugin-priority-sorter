@@ -8,7 +8,6 @@
 import { around } from "monkey-around";
 import {
   Menu,
-  Notice,
   normalizePath,
   Plugin,
   TAbstractFile,
@@ -93,6 +92,7 @@ export default class PrioritySorterPlugin extends Plugin {
   private dropTargetPath: string | null = null;
   private dropSide: "before" | "after" | null = null;
   private dropIndicatorEl: HTMLElement | null = null;
+  private readmeObserver: MutationObserver | null = null;
 
   async onload(): Promise<void> {
     await this.loadPluginSettings();
@@ -104,6 +104,8 @@ export default class PrioritySorterPlugin extends Plugin {
 
   onunload(): void {
     this.unpatch();
+    this.readmeObserver?.disconnect();
+    this.readmeObserver = null;
     this.untrack();
     for (const id of this.timers.values()) window.clearTimeout(id);
     this.timers.clear();
@@ -516,6 +518,9 @@ export default class PrioritySorterPlugin extends Plugin {
     const container = (view as unknown as { containerEl?: HTMLElement }).containerEl;
     if (!container) return;
     this.explorerListenersAttached = true;
+    this.decorateReadmes(container);
+    this.readmeObserver = new MutationObserver(() => this.decorateReadmes(container));
+    this.readmeObserver.observe(container, { childList: true, subtree: true });
     container.addEventListener(
       "dragstart",
       (event) => {
@@ -525,11 +530,10 @@ export default class PrioritySorterPlugin extends Plugin {
             : null;
         const path = target?.getAttribute("data-path");
         if (!path) return;
-        // README.md 是文件夹的绑定笔记，不能被拖动。
+        // 兜底：正常情况 README 行已被设为不可拖动，不会走到这里。
         if (path.split("/").pop() === "README.md") {
           event.preventDefault();
           event.stopPropagation();
-          new Notice("README.md 是文件夹的绑定笔记，不能拖动。");
           return;
         }
         this.draggingPath = path;
@@ -639,6 +643,19 @@ export default class PrioritySorterPlugin extends Plugin {
     const index = order.indexOf(targetName) + (this.dropSide === "after" ? 1 : 0);
     order.splice(index, 0, draggedName);
     await this.applyPlan(planFromOrder(items, order), items, null);
+  }
+
+  /** README 行设为原生不可拖动，并用 title 提示原因（不再弹 Notice 打断操作）。 */
+  private decorateReadmes(root: ParentNode): void {
+    for (const node of Array.from(root.querySelectorAll<HTMLElement>("[data-path]"))) {
+      if ((node.getAttribute("data-path") ?? "").split("/").pop() !== "README.md") {
+        continue;
+      }
+      node.draggable = false;
+      if (!node.getAttribute("title")) {
+        node.setAttribute("title", "README.md 是文件夹的绑定笔记，不能拖动");
+      }
+    }
   }
 
   private startTracking(path: string, autoRemoveMs: number | null = null): void {
