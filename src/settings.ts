@@ -2,7 +2,8 @@
 
 export const SCHEMA_VERSION = 1;
 
-export type SortModeSetting = "" | "priority" | "ctime";
+/** 全局只切换「按文件夹设置排序」开/关；具体比较方式由各文件夹 README 的 sort 决定。 */
+export type SortModeSetting = "" | "custom";
 
 export interface PluginSettings {
   enabled: boolean;
@@ -27,8 +28,13 @@ export function normalizeSettings(raw: unknown): PluginSettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   const obj = raw as Record<string, unknown>;
   if (typeof obj.enabled === "boolean") out.enabled = obj.enabled;
-  if (obj.activeSort === "priority" || obj.activeSort === "ctime") {
-    out.activeSort = obj.activeSort;
+  if (
+    obj.activeSort === "custom" ||
+    obj.activeSort === "priority" ||
+    obj.activeSort === "ctime"
+  ) {
+    // 旧版的 priority / ctime 是全局比较方式；新版统一为「按文件夹设置排序」。
+    out.activeSort = "custom";
   } else if (obj.activeSort === "") {
     out.activeSort = "";
   }

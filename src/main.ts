@@ -21,7 +21,12 @@ import {
   movedAcrossFolders,
   parentPathOf,
 } from "./lib/paths.ts";
-import { compareSortValues, type SortMode, type SortValue } from "./sort/compare.ts";
+import {
+  compareSortValues,
+  parseSortMode,
+  type SortMode,
+  type SortValue,
+} from "./sort/compare.ts";
 import { pinReadmeFirst } from "./sort/pin.ts";
 import {
   planAppend,
@@ -55,10 +60,7 @@ interface NumberedChild extends PriorityItem {
 const CUSTOM_SORT_SECTION = "priority-sorter-sort";
 const README_HIDE_CLASS = "priority-sorter-hide-readme";
 const README_ACTIVE_FOLDER_CLASS = "priority-sorter-active-folder";
-const SORT_IDS: Record<SortMode, string> = {
-  priority: "priority-sorter-priority",
-  ctime: "priority-sorter-ctime",
-};
+const CUSTOM_SORT_ID = "priority-sorter-custom";
 
 function readType(fm: Record<string, unknown> | undefined): string {
   const raw = fm?.type;
@@ -173,13 +175,13 @@ export default class PrioritySorterPlugin extends Plugin {
             const items = original.call(this, folder);
             const mode = plugin.activeSortMode();
             if (mode === "") return items;
-            return plugin.sortItems(items, mode, folder.path === "/");
+            return plugin.sortItems(items, folder, folder.path === "/");
           };
         },
         setSortOrder(original) {
           return async function (this: FileExplorerViewLike, order: string) {
             await original.call(this, order);
-            if (!Object.values(SORT_IDS).includes(order)) {
+            if (order !== CUSTOM_SORT_ID) {
               await plugin.setActiveSort("");
             }
           };
@@ -230,11 +232,11 @@ export default class PrioritySorterPlugin extends Plugin {
     this.menuUninstaller = null;
   }
 
-  private activeSortMode(): SortMode | "" {
+  private activeSortMode(): "custom" | "" {
     return this.settings.enabled ? this.settings.activeSort : "";
   }
 
-  private async setActiveSort(mode: SortMode | ""): Promise<void> {
+  private async setActiveSort(mode: "custom" | ""): Promise<void> {
     if (this.settings.activeSort === mode) return;
     this.settings.activeSort = mode;
     await this.savePluginSettings();
@@ -259,24 +261,18 @@ export default class PrioritySorterPlugin extends Plugin {
       current?.setChecked(false);
     }
 
-    const modes: { mode: SortMode; title: string }[] = [
-      { mode: "priority", title: "按 priority 排序" },
-      { mode: "ctime", title: "按 ctime 排序" },
-    ];
-    for (const { mode, title } of modes) {
-      menu.addItem((item) => {
-        item
-          .setTitle(title)
-          .setIcon("arrow-up-down")
-          .setChecked(active === mode)
-          .setSection(CUSTOM_SORT_SECTION)
-          .onClick(async () => {
-            await this.setActiveSort(mode);
-            this.getExplorerView()?.sort();
-            this.applyMark();
-          });
-      });
-    }
+    menu.addItem((item) => {
+      item
+        .setTitle("按文件夹设置排序")
+        .setIcon("arrow-up-down")
+        .setChecked(active === "custom")
+        .setSection(CUSTOM_SORT_SECTION)
+        .onClick(async () => {
+          await this.setActiveSort("custom");
+          this.getExplorerView()?.sort();
+          this.applyMark();
+        });
+    });
 
     const first = items.findIndex((item) => item.section === CUSTOM_SORT_SECTION);
     if (first > 0) {
@@ -289,9 +285,12 @@ export default class PrioritySorterPlugin extends Plugin {
 
   private sortItems(
     items: FileTreeItem[],
-    mode: SortMode,
+    folder: TFolder,
     isRoot: boolean,
   ): FileTreeItem[] {
+    const mode = this.sortModeOf(folder);
+    // 未声明 sort 的文件夹：完全交给 Obsidian 原生排序，插件不重排也不置顶 README。
+    if (mode === null) return items;
     // README.md 是文件夹自身的绑定笔记，不参与同级排序，固定置顶。
     const wrapped = items.map((item) => ({ item, name: item.file.name }));
     const pinned = pinReadmeFirst(wrapped)
@@ -304,6 +303,21 @@ export default class PrioritySorterPlugin extends Plugin {
     }));
     values.sort((a, b) => compareSortValues(a.value, b.value, mode, { isRoot }));
     return [...pinned, ...values.map((v) => v.item)];
+  }
+
+  /**
+   * 读取文件夹 README 的 `sort` 声明。
+   * 根目录没有 README，固定用 priority 维持 PARA 一级目录顺序。
+   */
+  private sortModeOf(folder: TFolder): SortMode | null {
+    const readme = this.readmeOf(folder);
+    if (!readme) return folder.path === "/" ? "priority" : null;
+    return parseSortMode(this.frontmatterOf(readme)?.sort);
+  }
+
+  /** 只有声明 `sort: priority` 的文件夹才由本插件维护 priority 序号。 */
+  private priorityManaged(folder: TFolder | null): boolean {
+    return folder !== null && this.sortModeOf(folder) === "priority";
   }
 
   private sortValueOf(file: TAbstractFile): SortValue {
@@ -492,6 +506,7 @@ export default class PrioritySorterPlugin extends Plugin {
     if (isReadme && !file.parent) return;
     const parent = isReadme ? file.parent?.parent : file.parent;
     if (!parent) return;
+    if (!this.priorityManaged(parent)) return;
     const newName = isReadme ? file.parent!.name : file.name;
 
     const existing = this.collectNumberedChildren(parent).filter(
@@ -507,6 +522,7 @@ export default class PrioritySorterPlugin extends Plugin {
 
   private async renumberParent(parent: TFolder | null): Promise<void> {
     if (!parent) return;
+    if (!this.priorityManaged(parent)) return;
     const items = this.collectNumberedChildren(parent);
     const plan = renumber(items);
     await this.applyPlan(plan, items, null);
@@ -678,6 +694,7 @@ export default class PrioritySorterPlugin extends Plugin {
     if (!this.dragParentPath) return;
     const parent = this.app.vault.getAbstractFileByPath(this.dragParentPath);
     if (!(parent instanceof TFolder)) return;
+    if (!this.priorityManaged(parent)) return;
     const draggedName = this.draggingPath.split("/").pop() ?? "";
     const targetName = this.dropTargetPath.split("/").pop() ?? "";
     const items = this.collectNumberedChildren(parent);
@@ -882,14 +899,15 @@ export default class PrioritySorterPlugin extends Plugin {
     if (this.app.vault.getAbstractFileByPath(path)) return;
     try {
       const isRoot = folder.parent?.path === "/";
-      const content = isRoot
-        ? "---\ntype: note\n---\n"
-        : "---\ntype: note\npriority: 1\n---\n";
+      const managed = this.priorityManaged(folder.parent);
+      const content = !isRoot && managed
+        ? "---\ntype: note\npriority: 1\n---\n"
+        : "---\ntype: note\n---\n";
       const created = await this.app.vault.create(path, content);
       if (isRoot) {
         // 根目录不置顶：等 metadataCache 就绪后走 assignPriority 的追加逻辑。
         this.schedule(`assign:${created.path}`, () => void this.assignPriority(created), 300);
-      } else {
+      } else if (managed) {
         await this.renumberParent(folder.parent);
       }
     } catch (error) {

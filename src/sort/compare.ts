@@ -1,6 +1,16 @@
 /** 文件资源管理器自定义排序的比较逻辑（纯函数，不引用 Obsidian）。 */
 
-export type SortMode = "priority" | "ctime";
+/** 文件夹 README 中 `sort` 字段可声明的比较方式。 */
+export type SortMode = "priority" | "name" | "ctime";
+
+export const SORT_MODES: readonly SortMode[] = ["priority", "name", "ctime"];
+
+/** 解析 README frontmatter 的 `sort`；缺失或非法返回 null（表示交给 Obsidian 原生排序）。 */
+export function parseSortMode(raw: unknown): SortMode | null {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim().toLowerCase();
+  return SORT_MODES.includes(value as SortMode) ? (value as SortMode) : null;
+}
 
 export interface SortValue {
   name: string;
@@ -22,7 +32,9 @@ function missing(value: number | null): boolean {
 /**
  * 比较两个条目。
  *
- * 有排序值：一律按数值升序，同值按名称兜底。
+ * `name` 模式：直接按名称排序，不涉及缺值规则。
+ *
+ * `priority` / `ctime` 模式：有排序值按数值升序，同值按名称兜底。
  *
  * 缺值（没有 priority / 无 README 的文件夹）：
  * - 子目录：排顶端，且**文件系统创建时间越新的越靠前**（createdAt 降序）；
@@ -36,6 +48,8 @@ export function compareSortValues(
   mode: SortMode,
   context: SortContext = {},
 ): number {
+  if (mode === "name") return byName(a, b);
+
   const av = mode === "priority" ? a.priority : a.createdAt;
   const bv = mode === "priority" ? b.priority : b.createdAt;
   const aMissing = missing(av);

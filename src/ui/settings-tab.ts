@@ -24,13 +24,15 @@ export class PrioritySorterSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("默认排序方式")
-      .setDesc("文件资源管理器排序菜单中当前生效的自定义排序。")
+      .setName("排序方式")
+      .setDesc(
+        "「按文件夹设置排序」启用后，每个文件夹按自身 README 的 sort 字段排序：" +
+          "priority / name / ctime；未声明 sort 的文件夹保持 Obsidian 原生顺序。",
+      )
       .addDropdown((drop) =>
         drop
           .addOption("", "原生排序")
-          .addOption("priority", "按 priority 排序")
-          .addOption("ctime", "按 ctime 排序")
+          .addOption("custom", "按文件夹设置排序")
           .setValue(s.activeSort)
           .onChange(async (v) => {
             s.activeSort = v as typeof s.activeSort;
@@ -41,7 +43,7 @@ export class PrioritySorterSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("自动分配 priority")
-      .setDesc("type 变成 note 时自动置顶分配 priority，并让同级序号后移。")
+      .setDesc("仅在 README 声明 sort: priority 的文件夹中生效：type 变成 note 时自动置顶分配 priority，并让同级序号后移。")
       .addToggle((toggle) =>
         toggle.setValue(s.autoAssignPriority).onChange(async (v) => {
           s.autoAssignPriority = v;

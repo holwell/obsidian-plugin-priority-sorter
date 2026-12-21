@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { compareSortValues } from "../src/sort/compare.ts";
+import { compareSortValues, parseSortMode } from "../src/sort/compare.ts";
 
 describe("compareSortValues", () => {
   it("priority 升序", () => {
@@ -27,6 +27,28 @@ describe("compareSortValues", () => {
     const a = { name: "Alpha", priority: 1, createdAt: 5 };
     const b = { name: "beta", priority: 1, createdAt: 5 };
     assert.equal(compareSortValues(a, b, "priority") < 0, true);
+  });
+
+  it("name 模式只按名称，忽略 priority 与创建时间", () => {
+    const a = { name: "Alpha", priority: 9, createdAt: 1 };
+    const b = { name: "beta", priority: 1, createdAt: 999 };
+    assert.equal(compareSortValues(a, b, "name") < 0, true);
+    assert.equal(compareSortValues(b, a, "name") > 0, true);
+  });
+});
+
+describe("parseSortMode", () => {
+  it("识别三种合法值并归一化大小写与空白", () => {
+    assert.equal(parseSortMode("priority"), "priority");
+    assert.equal(parseSortMode(" Name "), "name");
+    assert.equal(parseSortMode("CTIME"), "ctime");
+  });
+
+  it("缺失或非法值返回 null，交给原生排序", () => {
+    assert.equal(parseSortMode(undefined), null);
+    assert.equal(parseSortMode(""), null);
+    assert.equal(parseSortMode(true), null);
+    assert.equal(parseSortMode("book"), null);
   });
 });
 
