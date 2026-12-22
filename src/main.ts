@@ -23,6 +23,7 @@ import {
 } from "./lib/paths.ts";
 import {
   compareSortValues,
+  parseCtimeValue,
   parseSortMode,
   type SortMode,
   type SortValue,
@@ -319,17 +320,24 @@ export default class PrioritySorterPlugin extends Plugin {
 
   private sortValueOf(file: TAbstractFile): SortValue {
     let priority: number | null = null;
+    let ctime: number | null = null;
     if (file instanceof TFile) {
-      priority = readPriority(this.frontmatterOf(file));
+      const fm = this.frontmatterOf(file);
+      priority = readPriority(fm);
+      ctime = parseCtimeValue(fm?.ctime);
     } else if (file instanceof TFolder) {
       const readme = this.readmeOf(file);
-      if (readme) priority = readPriority(this.frontmatterOf(readme));
+      if (readme) {
+        const fm = this.frontmatterOf(readme);
+        priority = readPriority(fm);
+        ctime = parseCtimeValue(fm?.ctime);
+      }
     }
     // 这里取的是文件系统 stat.ctime（文件/文件夹对象的创建时间），
     // 不是 frontmatter 里的 ctime 字段——缺 priority 的笔记通常也没有 frontmatter ctime。
     const stat = (file as unknown as { stat?: { ctime: number } }).stat;
     const createdAt = stat && Number.isFinite(stat.ctime) ? stat.ctime : null;
-    return { name: file.name, priority, createdAt };
+    return { name: file.name, priority, createdAt, ctime };
   }
 
   private readmeOf(folder: TFolder): TFile | null {
