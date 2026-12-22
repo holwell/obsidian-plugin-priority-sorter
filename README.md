@@ -6,8 +6,8 @@ Obsidian 文件资源管理器排序插件：每个文件夹在自己的 `README
 
 - 排序菜单只增加一项 **「按文件夹设置排序」**，原生排序方式照常保留。选中后逐个文件夹读取 README 的 `sort`：
   - `priority`：按 frontmatter `priority` 升序；
-  - `name`：按名称（忽略大小写）；
-  - `ctime`：按文件系统创建时间 `stat.ctime`（不是 frontmatter 的 ctime）。
+  - `name`：按名称（忽略大小写）升序；`name-reverse`：按名称降序；
+  - `ctime`：按 **frontmatter 的 `ctime` 倒序**（最新日期在最上面）；`ctime-reverse`：升序（最旧在最上面）。
   - 缺失或非法值 = 未声明 → 该文件夹完全交给 Obsidian 原生排序，插件不重排、不写字段。
 - **priority 写入是 opt-in**：只有声明 `sort: priority` 的文件夹，插件才维护其中笔记的 `priority`；其他文件夹不写、不改，已有字段原样保留但不再参与排序。
 - 根目录没有 README，固定用 `priority` 维持 PARA 一级目录顺序（显式约定）。
@@ -66,7 +66,7 @@ pnpm build-to-workdir
 - `FileExplorerView.getSortedFolderItems`：先取原生结果；读取当前文件夹 README 的 `sort`，未声明则原样返回。
 - `FileExplorerView.setSortOrder`：用户切回原生排序时清空自定义偏好。
 - `Menu.prototype.showAtMouseEvent / showAtPosition`：在排序菜单注入一项「按文件夹设置排序」，按 `section` 去重并提到最前。
-- 比较器：文件读自身 frontmatter/stat；文件夹读 `README.md`。`name` 模式无缺值规则；`priority` / `ctime` 模式子目录缺值排顶端、根目录缺值排底部、同值按名称。
+- 比较器：文件读自身 frontmatter/stat；文件夹读 `README.md`。`name` / `name-reverse` 无缺值规则；`priority` 模式子目录缺值排顶端、根目录缺值排底部；`ctime` / `ctime-reverse` 缺 ctime 一律排底部；同值按名称。
 - 写入：同路径串行 `processFrontMatter`；只对 `sort: priority` 文件夹内 `type: note` 的文件和 README 写。
 
 ## 已知取舍
