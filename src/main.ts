@@ -36,6 +36,7 @@ import {
   sortedByPriority,
   type PriorityItem,
 } from "./priority/plan.ts";
+import { isPriorityType } from "./priority/types.ts";
 import {
   DEFAULT_SETTINGS,
   normalizeSettings,
@@ -62,10 +63,6 @@ const README_HIDE_CLASS = "priority-sorter-hide-readme";
 const README_ACTIVE_FOLDER_CLASS = "priority-sorter-active-folder";
 const CUSTOM_SORT_ID = "priority-sorter-custom";
 
-function readType(fm: Record<string, unknown> | undefined): string {
-  const raw = fm?.type;
-  return typeof raw === "string" ? raw.trim().toLowerCase() : "";
-}
 
 /** 是否是某个文件夹的绑定 README（根目录下的 README.md 只是普通笔记）。 */
 function isFolderReadmePath(path: string): boolean {
@@ -384,7 +381,7 @@ export default class PrioritySorterPlugin extends Plugin {
         }
 
         const fm = this.frontmatterOf(file);
-        if (readType(fm) !== "note") return;
+        if (!isPriorityType(fm)) return;
         if (readPriority(fm) === null) {
           this.schedule(`assign:${file.path}`, () => void this.assignPriority(file), 600);
         } else if (file.parent) {
@@ -483,13 +480,13 @@ export default class PrioritySorterPlugin extends Plugin {
         const readme = this.readmeOf(child);
         if (!readme) continue;
         const fm = this.frontmatterOf(readme);
-        if (readType(fm) !== "note") continue;
+        if (!isPriorityType(fm)) continue;
         out.push({ name: child.name, target: readme, priority: readPriority(fm) });
       } else if (child instanceof TFile) {
         // README.md 代表父文件夹，不参与父文件夹内部的序号分配。
         if (child.name === "README.md") continue;
         const fm = this.frontmatterOf(child);
-        if (readType(fm) !== "note") continue;
+        if (!isPriorityType(fm)) continue;
         out.push({ name: child.name, target: child, priority: readPriority(fm) });
       }
     }
@@ -500,7 +497,7 @@ export default class PrioritySorterPlugin extends Plugin {
     if (!this.settings.autoAssignPriority) return;
     if (!isManagedPath(file.path)) return;
     const fm = this.frontmatterOf(file);
-    if (readType(fm) !== "note" || readPriority(fm) !== null) return;
+    if (!isPriorityType(fm) || readPriority(fm) !== null) return;
     // README.md 代表其所在文件夹，序号应用在父文件夹的层级上。
     const isReadme = file.name === "README.md";
     if (isReadme && !file.parent) return;

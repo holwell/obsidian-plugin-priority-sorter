@@ -88,6 +88,22 @@ describe("planAppend", () => {
 });
 
 describe("planFromOrder", () => {
+  it("缺 priority 的项也按插入顺序补全为连续序号", () => {
+    const plan = planFromOrder(
+      [
+        { name: "a", priority: 1 },
+        { name: "b", priority: null },
+        { name: "c", priority: 3 },
+      ],
+      ["a", "b", "c"],
+    );
+    assert.deepEqual([...plan.entries()], [
+      ["a", 1],
+      ["b", 2],
+      ["c", 3],
+    ]);
+  });
+
   it("按给定顺序编号，忽略未知名字", () => {
     const plan = planFromOrder(
       [
