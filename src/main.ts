@@ -44,6 +44,7 @@ import {
   type PluginSettings,
 } from "./settings.ts";
 import { PrioritySorterSettingTab } from "./ui/settings-tab.ts";
+import { resolveDropSide } from "./ui/drop.ts";
 
 interface FileTreeItem {
   file: TAbstractFile;
@@ -78,6 +79,11 @@ function readPriority(fm: Record<string, unknown> | undefined): number | null {
     if (Number.isFinite(n)) return n;
   }
   return null;
+}
+
+/** 参与 priority 序号分配/重排：白名单类型，或已有 priority（兼容 type 未定型的旧项）。 */
+function participatesInPriority(fm: Record<string, unknown> | undefined): boolean {
+  return isPriorityType(fm) || readPriority(fm) !== null;
 }
 
 export default class PrioritySorterPlugin extends Plugin {
@@ -488,13 +494,13 @@ export default class PrioritySorterPlugin extends Plugin {
         const readme = this.readmeOf(child);
         if (!readme) continue;
         const fm = this.frontmatterOf(readme);
-        if (!isPriorityType(fm)) continue;
+        if (!participatesInPriority(fm)) continue;
         out.push({ name: child.name, target: readme, priority: readPriority(fm) });
       } else if (child instanceof TFile) {
         // README.md 代表父文件夹，不参与父文件夹内部的序号分配。
         if (child.name === "README.md") continue;
         const fm = this.frontmatterOf(child);
-        if (!isPriorityType(fm)) continue;
+        if (!participatesInPriority(fm)) continue;
         out.push({ name: child.name, target: child, priority: readPriority(fm) });
       }
     }
@@ -645,30 +651,27 @@ export default class PrioritySorterPlugin extends Plugin {
         : null;
     const path = target?.getAttribute("data-path");
     if (!target || !path || path === this.draggingPath) {
-      this.clearDropIndicator();
+      this.clearDropTarget();
       return;
     }
     if (parentPathOf(path) !== this.dragParentPath) {
-      this.clearDropIndicator();
+      this.clearDropTarget();
       return;
     }
     const rect = target.getBoundingClientRect();
     const targetIsFolder =
       this.app.vault.getAbstractFileByPath(path) instanceof TFolder;
-    let side: "before" | "after";
-    if (targetIsFolder) {
-      // 文件夹行：只有贴近上下边缘才是「插入到相邻位置」；
-      // 落在中间的主体区域仍是 Obsidian 原生的「移入该文件夹」。
-      const edge = Math.min(6, rect.height / 4);
-      const y = event.clientY - rect.top;
-      if (y <= edge) side = "before";
-      else if (y >= rect.height - edge) side = "after";
-      else {
-        this.clearDropIndicator();
-        return;
-      }
-    } else {
-      side = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    const side = resolveDropSide({
+      y: event.clientY - rect.top,
+      height: rect.height,
+      targetIsFolder,
+      isRootLevel: this.dragParentPath === "/",
+    });
+    if (side === null) {
+      // 放行原生「移入文件夹」：必须清空落点状态，否则 drop 时
+      // 残留的 dropTargetPath/dropSide 会拦截原生移动。
+      this.clearDropTarget();
+      return;
     }
     this.dropTargetPath = path;
     this.dropSide = side;
@@ -685,12 +688,17 @@ export default class PrioritySorterPlugin extends Plugin {
     this.dropIndicatorEl = null;
   }
 
-  private clearDropState(): void {
+  /** 只清落点（插入线与目标），保留 draggingPath/dragParentPath 供后续 dragover 继续判定。 */
+  private clearDropTarget(): void {
     this.clearDropIndicator();
-    this.draggingPath = null;
-    this.dragParentPath = null;
     this.dropTargetPath = null;
     this.dropSide = null;
+  }
+
+  private clearDropState(): void {
+    this.clearDropTarget();
+    this.draggingPath = null;
+    this.dragParentPath = null;
   }
 
   /** 同级拖拽：按落点重排该层 priority（1..N）。 */
